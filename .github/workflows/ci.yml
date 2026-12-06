@@ -58,3 +58,59 @@ jobs:
       - name: Build image (reasoning slice)
         # CI stays fast and small; the vision image is built on release.
         run: docker build --build-arg VIGIL_VISION=0 -t vigil:ci .
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start Postgres + pgvector + API
+        run: |
+          cp .env.example .env
+          # Slim image: vision is covered by the release job.
+          echo "VIGIL_VISION=0" >> .env
+          echo "VIGIL_API_KEY=compose-key" >> .env
+          docker compose up -d --build
+
+      - name: Wait for readiness and exercise the API
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:8000/ready >/dev/null 2>&1 && break
+            sleep 2
+          done
+
+          curl -fsS http://127.0.0.1:8000/ready | tee /tmp/ready.json
+          curl -fsS http://127.0.0.1:8000/health | tee /tmp/health.json
+
+          curl -fsS -X POST http://127.0.0.1:8000/analyze \
+            -H "Authorization: Bearer compose-key" \
+            -H "content-type: application/json" \
+            --data @data/samples/north-03-hazard.json > /tmp/reports.json
+
+          curl -fsS "http://127.0.0.1:8000/reports?limit=10" > /tmp/stored.json
+
+          python - <<'PY'
+          import json
+
+          ready = json.load(open("/tmp/ready.json"))
+          health = json.load(open("/tmp/health.json"))
+          reports = json.load(open("/tmp/reports.json"))
+          stored = json.load(open("/tmp/stored.json"))
+
+          assert ready["status"] == "ready", ready
+          assert health["vector_backend"] == "pgvector", health
+          assert health["chunks"] > 0, health
+          assert len(reports) == 4, len(reports)
+          assert all(r["grounded"] for r in reports), reports
+          assert len(stored) >= 4, len(stored)
+          print("compose ok:", [r["severity"] for r in reports], health["chunks"], "chunks")
+          PY
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v
