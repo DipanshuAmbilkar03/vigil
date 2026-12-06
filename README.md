@@ -69,7 +69,7 @@ With real models:
 
 ```bash
 cp .env.example .env      # set VIGIL_LLM_BACKEND / keys
-uv sync --extra vision    # adds ultralytics + opencv (~2 GB with torch)
+uv sync --extra vision    # adds ultralytics + opencv (~350 MB with CPU torch)
 uv run vigil ingest data/policies --replace
 ```
 
@@ -82,6 +82,25 @@ export VIGIL_DATABASE_URL=postgresql+psycopg://vigil:vigil@localhost:5433/vigil
 # note: the pgvector store uses the plain DSN internally
 uv run vigil ingest data/policies --replace
 ```
+
+---
+
+## Demo
+
+```bash
+uv sync --extra dev --extra vision
+export VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
+export VIGIL_YOLO_LABEL_MAP=models/label_map.json
+uv run vigil serve
+```
+
+Open **<http://localhost:8000/demo>**, drop a site photo, or click **Try the
+sample frame**. The page overlays every detection on the image and renders the
+cited reports beside it. It is a static page served by FastAPI itself — no second
+process, no JS build, no framework.
+
+That is the whole loop in one screen: pixels → boxes → relational rules →
+retrieval → severity floor → verified citations.
 
 ---
 
@@ -125,11 +144,13 @@ src/vigil/
 ├── rag/        clause-aware chunking, BM25, pgvector/memory stores, RRF, rerank
 ├── llm/        provider interface, OpenAI, Anthropic, offline policy responder
 ├── agent/      prompts, node functions, LangGraph assembly, pipeline runner
-├── api/        FastAPI routes and composition root
+├── api/        FastAPI routes, composition root, demo page (static/)
 └── db.py       events, reports, reviews (SQLAlchemy 2.0)
 
 training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
+```
 
+## API
 
 | Endpoint | Purpose |
 |---|---|

@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+dist
+models
+training
+vigil.db
+data/vector_store.json
+.env
