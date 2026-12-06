@@ -45,3 +45,46 @@ jobs:
             VIGIL_VISION=1
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Smoke test the published image
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${{ steps.repo.outputs.name }}:latest"
+          docker run -d --name vigil-smoke -p 8000:8000 \
+            -e VIGIL_API_KEY=smoke-key \
+            -e VIGIL_LLM_BACKEND=fake \
+            -e VIGIL_EMBEDDING_BACKEND=hash \
+            "$image"
+
+          cleanup() {
+            docker logs vigil-smoke || true
+            docker rm -f vigil-smoke || true
+          }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8000/ready >/dev/null 2>&1 && break
+            sleep 2
+          done
+
+          curl -fsS http://127.0.0.1:8000/health | tee /tmp/health.json
+          curl -fsS http://127.0.0.1:8000/ready | tee /tmp/ready.json
+
+          curl -fsS -X POST http://127.0.0.1:8000/ingest \
+            -H "Authorization: Bearer smoke-key" \
+            -F "files=@data/policies/site-safety-manual.md" \
+            -F "files=@data/policies/traffic-management-plan.md" \
+            -F "replace=true" >/dev/null
+
+          curl -fsS -X POST http://127.0.0.1:8000/analyze \
+            -H "Authorization: Bearer smoke-key" \
+            -H "content-type: application/json" \
+            --data @data/samples/north-03-hazard.json > /tmp/reports.json
+
+          python - <<'PY'
+          import json
+          reports = json.load(open("/tmp/reports.json"))
+          assert len(reports) == 4, len(reports)
+          assert all(r["grounded"] for r in reports), reports
+          print("smoke ok:", [r["severity"] for r in reports])
+          PY
