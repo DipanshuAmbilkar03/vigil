@@ -13,7 +13,7 @@ footage ──► YOLO + OpenCV ──► structured hazard event
                      Postgres + pgvector audit trail  ──►  human review
 ```
 
-[![CI](https://github.com/OWNER/vigil/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+[![CI](https://github.com/DipanshuAmbilkar03/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/DipanshuAmbilkar03/vigil/actions/workflows/ci.yml)
 
 ---
 

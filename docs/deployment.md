@@ -136,6 +136,26 @@ git push origin v1.0.0
 Then `docker run -p 8000:8000 -v "$PWD/models:/app/models:ro" \
   -e VIGIL_API_KEY=... ghcr.io/<owner>/vigil:v1.0.0`.
 
+## First publish
+
+From a clean checkout with the weights in `models/`:
+
+```bash
+gh repo create vigil --public --source=. --remote=origin --push
+git tag v1.0.0
+git push origin v1.0.0
+gh release create v1.0.0 \
+  models/vigil-ppe-yolo11s.pt \
+  models/label_map.json \
+  models/vigil_metrics.json \
+  --title "v1.0.0 — fine-tuned detector + deployable service" \
+  --notes "YOLO11s PPE weights, class map, and validation metrics."
+```
+
+The tag starts the GHCR build. CI runs on `main`; if you publish under a
+different owner or name, update the badge in `README.md` and the image path in
+the release workflow.
+
 ## Weights and releases
 
 The repository intentionally does not contain model weights. Attach these to a
