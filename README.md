@@ -1,0 +1,214 @@
+# Vigil
+
+**Vision-grounded safety compliance copilot.** Turns site footage into cited,
+audit-ready incident reports in seconds.
+
+```
+footage ──► YOLO + OpenCV ──► structured hazard event
+                                    │
+                                    ▼
+                     LangGraph agent: retrieve → assess → verify → report
+                                    │
+                                    ▼
+                     Postgres + pgvector audit trail  ──►  human review
+```
+
+[![CI](https://github.com/OWNER/vigil/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+
+---
+
+## Problem
+
+Sites run 24/7 CCTV and review almost none of it. Compliance depends on periodic
+walkthroughs and paper checklists, so violations are discovered weeks late, and
+the reports that do get written are inconsistent and cite regulations from
+memory.
+
+Pointing a general-purpose LLM at a frame makes this worse: it will state a
+violation and invent a clause number. A confidently wrong citation is less
+useful than no tool at all, because it cannot be checked.
+
+## Approach
+
+Vigil separates three jobs so each one can be verified independently:
+
+| Stage | Responsibility | Failure mode it prevents |
+|---|---|---|
+| **Perception** | YOLO + geometry produce *structured facts*: which person, which zone, what overlap, how confident | Vague visual claims that cannot be audited |
+| **Grounding** | Hybrid retrieval over the policy corpus, then a verifier that checks every cited clause id and quote against retrieved text | Fabricated regulations |
+| **Decision** | A graph that assesses severity, applies a deterministic severity floor, strips ungrounded citations, and routes low-confidence cases to a human | Acting automatically on a guess |
+
+A report is only marked `grounded: true` when every citation resolves to a
+retrieved clause **and** its quote appears verbatim in that clause.
+
+---
+
+## Quickstart (no API key, no GPU)
+
+The repo ships with a deterministic policy responder and a hash embedder, so the
+whole pipeline runs offline:
+
+```bash
+uv sync --extra dev
+uv run vigil ingest data/policies
+uv run vigil analyze data/samples/north-03-hazard.json
+uv run pytest
+```
+
+Run the API:
+
+```bash
+uv run vigil serve --reload
+curl -s localhost:8000/health | jq
+curl -s -X POST localhost:8000/analyze \
+  -H 'content-type: application/json' \
+  --data @data/samples/north-03-hazard.json | jq '.[0]'
+```
+
+With real models:
+
+```bash
+cp .env.example .env      # set VIGIL_LLM_BACKEND / keys
+uv sync --extra vision    # adds ultralytics + opencv (~2 GB with torch)
+uv run vigil ingest data/policies --replace
+```
+
+Production storage:
+
+```bash
+docker compose up -d db
+export VIGIL_VECTOR_BACKEND=pgvector
+export VIGIL_DATABASE_URL=postgresql+psycopg://vigil:vigil@localhost:5433/vigil
+# note: the pgvector store uses the plain DSN internally
+uv run vigil ingest data/policies --replace
+```
+
+---
+
+## Design decisions
+
+**Clause-aware chunking.** A chunk never crosses a clause boundary. A citation
+must point at exactly one clause, and recursive splitters routinely produce
+chunks that span two — which is how you end up with a quote that cannot be found
+in either.
+
+**Two retrieval arms, fused with RRF.** Dense embeddings miss exact clause
+identifiers; BM25 nails them. `HCS-4.1` is a token, not a concept. Reciprocal
+Rank Fusion avoids the score-normalisation problem between cosine and BM25.
+
+**A real reranker, not a stub.** Term-coverage over the candidate plus an exact
+clause-id boost. It is the highest-value signal for regulatory text and it is
+measurable (see `evals/`).
+
+**Verification in code, not in the prompt.** Prompts asking a model not to
+hallucinate reduce the rate; they do not bound it. `verify_grounding()` rejects
+any citation whose id is absent from the retrieved set or whose quote is not a
+verbatim substring, and forces a repair round. Unrepaired output loses its
+citations and is marked for human review.
+
+**Deterministic guardrails outside the model.** Unauthorised zone entry and
+pedestrian/plant proximity can never be assessed below `high`, whatever the
+model says. A model cannot talk its way out of a severity floor.
+
+**Framework at the edges, pure functions in the middle.** The graph nodes are
+plain functions. LangGraph composes them when available; a sequential runner
+does the same when it is not. Tests never depend on the framework, and the two
+paths cannot drift.
+
+---
+
+## Layout
+
+```
+src/vigil/
+├── vision/     YOLO adapter, geometry, detections -> SafetyEvent
+├── rag/        clause-aware chunking, BM25, pgvector/memory stores, RRF, rerank
+├── llm/        provider interface, OpenAI, Anthropic, offline policy responder
+├── agent/      prompts, node functions, LangGraph assembly, pipeline runner
+├── api/        FastAPI routes and composition root
+└── db.py       events, reports, reviews (SQLAlchemy 2.0)
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /ingest` | Upload policy documents (`.md`, `.txt`, `.pdf`) |
+| `GET /search?q=` | Inspect retrieval directly |
+| `POST /analyze` | Analyse a recorded frame observation (no GPU needed) |
+| `POST /analyze/image` | Detector in the loop (requires the `vision` extra) |
+| `GET /reports` | List reports, filter with `?needs_review=true` |
+| `POST /reports/{id}/review` | Record a human decision |
+| `GET /stats` | Grounding rate, severity mix, review backlog |
+
+---
+
+## Evaluation
+
+`evals/` holds a golden set of policy queries plus labelled hazard events. The
+harness measures retrieval (with and without the reranker), grounding and
+decision quality:
+
+```bash
+uv run python evals/run_evals.py
+```
+
+Results on the bundled corpus (21 queries, 4 labelled events, offline hash
+embedder — deliberately not flattering numbers):
+
+**Retrieval**
+
+| arm | recall@1 | recall@3 | recall@5 | MRR |
+|---|---:|---:|---:|---:|
+| no reranker | 0.81 | 1.00 | 1.00 | 0.90 |
+| lexical reranker | **0.86** | 1.00 | 1.00 | **0.93** |
+
+**Decisions**
+
+| metric | value |
+|---|---:|
+| grounding rate (verbatim quote verified) | 1.00 |
+| citation accuracy (correct clause for hazard) | 1.00 |
+| severity floor violations | 0 |
+| ungrounded reports presented as fact | 0 |
+
+`recall@5` is already 1.00 before reranking, so the reranker's contribution is
+precision at the top of the list — which is exactly what a model attends to.
+
+---
+
+## Two failures worth reading about
+
+**1. The severity matrix outranked every specific clause.** `HCS-5.2` mentions
+*every* hazard on site, so it won on body similarity for all four hazard types
+— and the model dutifully cited the matrix instead of `HCS-2.2`. Fix: weight
+clause-*title* coverage at 0.40 in the reranker, because titles are the curated
+signal in regulatory text. Regression test:
+`tests/test_rerank.py::test_title_match_beats_a_hub_clause_that_mentions_everything`.
+
+**2. The model cited clauses it was never given.** Retrieval was right; the
+citation was invented, with a realistic-looking section number. Prompting
+harder reduced the rate but did not bound it. Fix: `verify_grounding()` rejects
+any id absent from the candidate set and any quote that is not a verbatim
+substring, then forces one repair round. Unrepaired output is stripped of
+citations, confidence is multiplied by 0.6, and the report is escalated to a
+human.
+
+Both are covered by tests and both are visible in the eval output.
+
+---
+
+## Scope
+
+**In:** single-frame and recorded-video analysis, policy grounding, severity
+assessment, audit trail, human review.
+
+**Out:** live multi-camera ingest, identity recognition (deliberately excluded
+on privacy grounds), model training from scratch, legal advice. Vigil assists a
+reviewer; it does not replace sign-off.
+
+The bundled policy corpus is **synthetic** (`HCS-*`, `TMP-*`). It is shaped like
+a real manual so the retrieval behaviour is representative. Point the ingester
+at the public-domain OSHA corpus for a production deployment.
+
+## License
+
+MIT

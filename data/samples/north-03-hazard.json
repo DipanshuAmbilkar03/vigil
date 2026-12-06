@@ -1,0 +1,18 @@
+{
+  "camera_id": "cam-north-03",
+  "frame_ref": "north_03_2026-11-18T09-14-22Z.jpg",
+  "captured_at": "2026-11-18T09:14:22Z",
+  "width": 1920,
+  "height": 1080,
+  "zones": {
+    "excavation-restricted": [[0.0, 0.2], [0.35, 0.2], [0.35, 0.95], [0.0, 0.95]],
+    "pedestrian-walkway": [[0.45, 0.25], [0.95, 0.25], [0.95, 0.95], [0.45, 0.95]]
+  },
+  "detections": [
+    { "label": "person", "confidence": 0.93, "bbox": [0.10, 0.30, 0.22, 0.80], "track_id": 1 },
+    { "label": "person", "confidence": 0.95, "bbox": [0.55, 0.35, 0.65, 0.85], "track_id": 2 },
+    { "label": "helmet", "confidence": 0.88, "bbox": [0.565, 0.355, 0.635, 0.45], "track_id": 2 },
+    { "label": "safety_vest", "confidence": 0.81, "bbox": [0.558, 0.50, 0.642, 0.66], "track_id": 2 },
+    { "label": "forklift", "confidence": 0.90, "bbox": [0.66, 0.50, 0.82, 0.80], "track_id": 7 }
+  ]
+}

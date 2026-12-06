@@ -1,0 +1,39 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: vigil
+      POSTGRES_PASSWORD: vigil
+      POSTGRES_DB: vigil
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vigil -d vigil"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      VIGIL_ENV: prod
+      VIGIL_DATABASE_URL: postgresql+psycopg://vigil:vigil@db:5432/vigil
+      VIGIL_VECTOR_BACKEND: pgvector
+      VIGIL_EMBEDDING_BACKEND: ${VIGIL_EMBEDDING_BACKEND:-hash}
+      VIGIL_LLM_BACKEND: ${VIGIL_LLM_BACKEND:-fake}
+      VIGIL_OPENAI_API_KEY: ${VIGIL_OPENAI_API_KEY:-}
+      VIGIL_ANTHROPIC_API_KEY: ${VIGIL_ANTHROPIC_API_KEY:-}
+      VIGIL_EMBEDDING_DIM: ${VIGIL_EMBEDDING_DIM:-384}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "vigil ingest data/policies --replace &&
+             uvicorn vigil.api.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  pgdata:

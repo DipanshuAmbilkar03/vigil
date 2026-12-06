@@ -1,0 +1,70 @@
+# Problem statement
+
+## One line
+
+Construction sites run 24/7 CCTV and review almost none of it, so safety
+violations are found weeks late and the reports that do get written are
+inconsistent and cite regulations from memory. Vigil turns raw footage into
+cited, audit-ready incident reports in seconds.
+
+## Context
+
+Sites already have cameras everywhere. The footage is passive: reviewed after an
+incident, or spot-checked by a human who can watch a small fraction of it.
+Compliance depends on periodic walkthroughs and paper checklists.
+
+## Three compounding failures
+
+1. **Coverage.** Manual sampling means most violations are never observed.
+2. **Latency.** Review happens after the incident or after an audit notice, so
+   corrective action arrives weeks late.
+3. **Defensibility.** Reports vary by reviewer and cite regulations from memory.
+   An uncited, unreproducible report is weak evidence in a dispute.
+
+## Why the obvious solution fails
+
+Point a general-purpose multimodal LLM at a frame and ask "is this a
+violation?" It will answer. It will also invent a clause number, with high
+confidence, in a plausible format. That is worse than no tool: the output looks
+authoritative and cannot be checked without doing the manual work the tool was
+supposed to remove.
+
+Two distinct problems hide here:
+
+* **Perception** — "helmet detected" is not "this person is missing a helmet".
+  The second is relational, zone-aware and occlusion-sensitive.
+* **Grounding** — retrieval alone does not stop a model from citing a clause it
+  was not given.
+
+## Approach
+
+Separate the jobs so each can be verified:
+
+| Stage | Output | Guarantee |
+|---|---|---|
+| Perception | structured hazard event with confidence | every claim traces to a detection and a zone polygon |
+| Grounding | cited clause ids + verbatim quotes | verifier rejects anything not in the retrieved set |
+| Decision | severity, actions, review routing | severity floors and review routing are code, not prompt |
+
+## Success criteria
+
+| Objective | Target |
+|---|---|
+| Hazard detection | mAP@50 ≥ 0.85 on a labelled PPE/zone set (requires PPE weights) |
+| Policy retrieval | recall@5 ≥ 0.85 after reranking |
+| Citation faithfulness | ≥ 90%, zero fabricated clause ids |
+| Report latency | p95 < 3 s per event |
+| Cost | < $0.02 per incident |
+| Safety property | no ungrounded citation is ever presented as fact |
+
+## Out of scope
+
+Live multi-camera ingest at scale, identity recognition (excluded on privacy
+grounds), training a detector from scratch, legal advice. Vigil assists a human
+reviewer; it does not replace sign-off.
+
+## Current status
+
+The reasoning path is complete and evaluated. The vision path is implemented and
+tested against recorded observations; production detection needs PPE-specific
+weights, which is the next step.

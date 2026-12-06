@@ -1,0 +1,21 @@
+{"query": "person not wearing a hard hat in a work area", "expected": ["HCS-2.2"], "kind": "ppe"}
+{"query": "worker without head protection on site", "expected": ["HCS-2.2"], "kind": "ppe"}
+{"query": "when must a helmet be withdrawn from service", "expected": ["HCS-2.2"], "kind": "ppe"}
+{"query": "chin strap fastened helmet inspection mark", "expected": ["HCS-2.2"], "kind": "ppe"}
+{"query": "high visibility vest is torn and faded", "expected": ["HCS-2.3"], "kind": "ppe"}
+{"query": "hi vis clothing must cover the torso", "expected": ["HCS-2.3"], "kind": "ppe"}
+{"query": "safety footwear toe cap and penetration resistant sole", "expected": ["HCS-2.4"], "kind": "ppe"}
+{"query": "unauthorised person entering a restricted zone", "expected": ["HCS-3.1"], "kind": "zone"}
+{"query": "who is allowed to enter a restricted zone", "expected": ["HCS-3.1"], "kind": "zone"}
+{"query": "permit to work validity location and shift", "expected": ["HCS-3.2"], "kind": "zone"}
+{"query": "pedestrian segregation from moving plant", "expected": ["HCS-4.1"], "kind": "plant"}
+{"query": "how close can a pedestrian be to a forklift", "expected": ["HCS-4.1"], "kind": "plant"}
+{"query": "forklift operator licence and pre-start inspection", "expected": ["HCS-4.2"], "kind": "plant"}
+{"query": "exclusion zone beneath a suspended load", "expected": ["HCS-4.3"], "kind": "plant"}
+{"query": "what severity is missing head protection in an active work area", "expected": ["HCS-5.2"], "kind": "severity"}
+{"query": "when must an automated observation be escalated for human review", "expected": ["HCS-5.3"], "kind": "severity"}
+{"query": "site induction record valid for twelve months", "expected": ["HCS-6.1"], "kind": "admin"}
+{"query": "how long are safety records retained", "expected": ["HCS-7.1"], "kind": "admin"}
+{"query": "maximum site speed for forklifts in the loading bay", "expected": ["TMP-2.1"], "kind": "traffic"}
+{"query": "reversing without a banksman in the loading bay", "expected": ["TMP-2.2"], "kind": "traffic"}
+{"query": "pedestrian routes must have continuous physical barriers", "expected": ["TMP-3.1"], "kind": "traffic"}

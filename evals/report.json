@@ -1,0 +1,34 @@
+{
+  "generated_at": "2026-12-06T19:29:46.678839+00:00",
+  "retrieval": {
+    "no_rerank": {
+      "arm": "none",
+      "cases": 21,
+      "recall_at_1": 0.81,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "mrr": 0.897
+    },
+    "lexical": {
+      "arm": "lexical",
+      "cases": 21,
+      "recall_at_1": 0.857,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "mrr": 0.929
+    }
+  },
+  "decisions": {
+    "events": 4,
+    "citations": 4,
+    "grounding_rate": 1.0,
+    "citation_accuracy": 1.0,
+    "severity_floor_violations": 0,
+    "needs_review_rate": 0.0,
+    "latency_p50_ms": 0,
+    "latency_p95_ms": 0,
+    "cost_per_incident_usd": 0.0,
+    "llm_backend": "fake",
+    "chunks_indexed": 25
+  }
+}

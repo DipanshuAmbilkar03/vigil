@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --extra dev
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Tests
+        run: uv run pytest --cov=vigil --cov-report=term-missing
+
+      - name: Smoke test the offline pipeline
+        run: |
+          uv run vigil ingest data/policies --replace
+          uv run vigil analyze data/samples/north-03-hazard.json > /tmp/report.json
+          python - <<'PY'
+          import json
+          reports = json.load(open("/tmp/report.json"))
+          assert len(reports) == 4, len(reports)
+          assert all(r["grounded"] for r in reports), reports
+          assert {r["hazard"] for r in reports} == {
+              "ppe_missing_helmet", "ppe_missing_vest",
+              "unauthorized_zone", "pedestrian_vehicle_proximity",
+          }
+          print("smoke ok:", [r["severity"] for r in reports])
+          PY
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t vigil:ci .
