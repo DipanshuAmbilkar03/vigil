@@ -29,6 +29,7 @@ All settings use the `VIGIL_` prefix and can live in `.env`.
 | `VIGIL_API_KEY` | unset | When set, writes require `Authorization: Bearer <key>` |
 | `VIGIL_CORS_ORIGINS` | `*` | Comma-separated or JSON list |
 | `VIGIL_MAX_UPLOAD_MB` | `15` | Applies to images and policy files |
+| `VIGIL_SKIP_INGEST` | `0` | The image seeds `data/policies` on boot; set `1` to manage it yourself |
 | `VIGIL_YOLO_MODEL` | `yolo11n.pt` | Point at the fine-tuned weights |
 | `VIGIL_YOLO_LABEL_MAP` | unset | `models/label_map.json` for the fine-tune |
 
@@ -85,7 +86,8 @@ What the stack does:
 - `db`: `pgvector/pgvector:pg16`, data in the `pgdata` volume, published on
   `127.0.0.1:5433` only.
 - `api`: builds the image with the vision extra, mounts `./models` read-only,
-  ingests `data/policies` on start, then serves on `:8000`.
+  seeds `data/policies` on start, then serves on `:8000`. Set
+  `VIGIL_SKIP_INGEST=1` to manage the corpus yourself.
 - Both have health checks and `restart: unless-stopped`; the API waits for the
   database.
 
@@ -115,6 +117,8 @@ Any platform that runs a Dockerfile works (Render, Railway, Fly.io, ECS):
 - Mount a volume for SQLite, or use managed Postgres with the `vector`
   extension. `PgVectorStore` creates the extension and table on first connect.
 - Set `VIGIL_API_KEY` and `VIGIL_CORS_ORIGINS`; terminate TLS at the platform.
+- The image seeds `data/policies` on boot. Set `VIGIL_SKIP_INGEST=1` if the
+  corpus lives outside the image.
 
 Fly.io example:
 
@@ -135,8 +139,19 @@ git push origin v1.0.0
 # -> ghcr.io/<owner>/vigil:v1.0.0 and :latest
 ```
 
-Then `docker run -p 8000:8000 -v "$PWD/models:/app/models:ro" \
-  -e VIGIL_API_KEY=... ghcr.io/<owner>/vigil:v1.0.0`.
+Then:
+
+```bash
+docker run -d --name vigil -p 8000:8000 \
+  -v "$PWD/models:/app/models:ro" \
+  -v vigil-data:/app/data \
+  -e VIGIL_API_KEY=... \
+  ghcr.io/<owner>/vigil:v1.0.0
+```
+
+The image seeds `data/policies` on boot and exposes `/ready`; `vigil-data` keeps
+SQLite and the memory vector store across restarts. Set `VIGIL_SKIP_INGEST=1` if
+the corpus is managed elsewhere.
 
 ## First publish
 

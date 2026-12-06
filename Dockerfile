@@ -27,6 +27,8 @@ RUN uv sync --frozen --no-dev --no-install-project --no-install-package opencv-p
 COPY src ./src
 COPY data ./data
 COPY evals ./evals
+COPY docker-entrypoint.sh /usr/local/bin/vigil-entrypoint
+RUN chmod +x /usr/local/bin/vigil-entrypoint
 
 # Vision (YOLO + CPU torch) is on by default so /analyze/image and the demo page
 # work in the container. Slim reasoning-only image:
@@ -50,4 +52,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)" || exit 1
 
+ENTRYPOINT ["vigil-entrypoint"]
 CMD ["uvicorn", "vigil.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
