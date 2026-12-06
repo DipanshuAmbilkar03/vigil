@@ -22,7 +22,7 @@ WORKDIR /app
 
 # Dependency layer first: code changes don't invalidate the install.
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project --no-install-package opencv-python
 
 COPY src ./src
 COPY data ./data
@@ -33,9 +33,9 @@ COPY evals ./evals
 #   docker build --build-arg VIGIL_VISION=0 .
 ARG VIGIL_VISION=1
 RUN if [ "$VIGIL_VISION" = "1" ]; then \
-        uv sync --frozen --no-dev --extra vision; \
+        uv sync --frozen --no-dev --extra vision --no-install-package opencv-python; \
     else \
-        uv sync --frozen --no-dev; \
+        uv sync --frozen --no-dev --no-install-package opencv-python; \
     fi \
     && mkdir -p /app/data \
     && useradd --create-home --uid 10001 vigil \
