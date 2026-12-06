@@ -4,14 +4,13 @@ Vigil ships as one container and one optional Postgres service. The default
 profile is deliberately boring: SQLite + an in-process vector index. Switch two
 environment variables and it runs on Postgres + pgvector.
 
-> Status: the SQLite + memory profile is exercised end to end in this repo
-> (tests, CLI, live HTTP with API-key auth and `/ready`). The Docker image is
-> built and smoke-tested by `.github/workflows/release.yml` on GitHub Actions:
-> it starts the published container, waits for `/ready`, imports Ultralytics and
-> torch, ingests the policy corpus over HTTP, and asserts four grounded reports.
-> This development machine has no Docker daemon, so Compose itself (Postgres +
-> pgvector) is validated with `docker compose config`; run it once on a Docker
-> host to verify that profile.
+> Status: both profiles are exercised in CI. The `test` job runs the offline
+> SQLite + memory pipeline; the `compose` job boots Postgres + pgvector, waits
+> for `/ready`, ingests 25 clauses, posts an observation, and asserts four
+> grounded reports plus persisted rows. The `release` job builds the vision
+> image, imports Ultralytics/torch, and runs the same API checks in the
+> container before publishing to GHCR. This development machine has no Docker
+> daemon, so those container paths run on GitHub Actions rather than locally.
 
 ## Environment
 

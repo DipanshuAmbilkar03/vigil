@@ -287,9 +287,10 @@ curl -s localhost:8000/ready
 
 The image runs as a non-root user, ships the vision extra by default, exposes
 `/health` and `/ready`, and mounts fine-tuned weights read-only from `models/`.
-A `v*` tag builds the image, starts it, ingests the policy corpus, asserts four
-grounded reports, and publishes to GHCR through
-[`.github/workflows/release.yml`](.github/workflows/release.yml).
+CI exercises all three paths: the SQLite/memory pipeline, the Postgres/pgvector
+Compose stack, and the vision container itself (started, ingested, queried). A
+`v*` tag builds the image, runs that container smoke test, and publishes to GHCR
+through [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 - [`docs/deployment.md`](docs/deployment.md) — environment matrix, Compose,
   managed platforms, security checklist, troubleshooting.

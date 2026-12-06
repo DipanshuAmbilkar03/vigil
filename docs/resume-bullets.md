@@ -28,7 +28,8 @@ claim cites a verified policy clause.
 - Shipped a production-shaped service: API-key auth, upload limits,
   health/readiness probes, SQLAlchemy audit trail, Docker Compose with Postgres +
   pgvector, and a GHCR release workflow that builds, smoke-tests, and publishes
-  the container, **87 tests**, and clean `ruff`/`mypy`.
+  the container. Both SQLite/memory and Postgres/pgvector profiles run in CI;
+  **87 tests**, clean `ruff`/`mypy`.
 - Built a zero-dependency demo UI served by FastAPI itself; the whole stack runs
   offline with a deterministic responder and hash embeddings, and switches to
   OpenAI/Anthropic + pgvector through environment variables.
