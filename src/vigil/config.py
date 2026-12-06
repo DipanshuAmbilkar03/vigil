@@ -45,6 +45,7 @@ class Settings(BaseSettings):
 
     # --- vision ------------------------------------------------------------
     yolo_model: str = "yolo11n.pt"
+    yolo_label_map: Path | None = None
     ppe_iou_threshold: float = 0.30
     detection_confidence: float = 0.35
 

@@ -24,9 +24,24 @@ from vigil.vision.geometry import (
     distance,
 )
 
-PERSON_LABELS = frozenset({"person", "worker", "pedestrian"})
-HELMET_LABELS = frozenset({"helmet", "hardhat", "hard_hat", "safety_helmet"})
-VEST_LABELS = frozenset({"vest", "safety_vest", "hi_vis", "hi_vis_vest", "high_visibility_vest"})
+PERSON_LABELS = frozenset({"person", "worker", "pedestrian", "people"})
+HELMET_LABELS = frozenset(
+    {"helmet", "hardhat", "hard_hat", "hard-hat", "safety_helmet", "safety helmet", "hat"}
+)
+VEST_LABELS = frozenset(
+    {
+        "vest",
+        "safety vest",
+        "safety_vest",
+        "hi_vis",
+        "hi-vis",
+        "hi vis",
+        "hi_vis_vest",
+        "high_visibility_vest",
+        "high visibility clothing",
+        "reflective vest",
+    }
+)
 VEHICLE_LABELS = frozenset({"forklift", "truck", "excavator", "loader", "vehicle", "crane"})
 
 RESTRICTED_ZONE_TOKENS = ("restricted", "exclusion", "hazard", "no-entry", "plant")

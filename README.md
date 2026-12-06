@@ -127,7 +127,9 @@ src/vigil/
 ├── agent/      prompts, node functions, LangGraph assembly, pipeline runner
 ├── api/        FastAPI routes and composition root
 └── db.py       events, reports, reviews (SQLAlchemy 2.0)
-```
+
+training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
+
 
 | Endpoint | Purpose |
 |---|---|
@@ -138,6 +140,27 @@ src/vigil/
 | `GET /reports` | List reports, filter with `?needs_review=true` |
 | `POST /reports/{id}/review` | Record a human decision |
 | `GET /stats` | Grounding rate, severity mix, review backlog |
+
+---
+
+## Detector
+
+The default checkpoint is COCO `yolo11n`: it detects `person`, not PPE. The
+vision layer is therefore validated against recorded observations, not against
+real footage yet.
+
+Fine-tuning is one Kaggle notebook away — see [`training/`](training/README.md).
+It exports weights plus a `label_map.json`, and the runtime picks both up with
+two environment variables.
+
+| model | mAP50 | helmet AP50 | person AP50 |
+|---|---:|---:|---:|
+| yolo11n (COCO, zero-shot) | not measured | — | — |
+| yolo11s + PPE fine-tune | *pending* | *pending* | *pending* |
+
+> Run the notebook → drop the two numbers here. Per-class AP matters more than
+> the headline: a model at 0.85 overall with 0.52 on helmets is not a safety
+> model.
 
 ---
 

@@ -20,3 +20,7 @@ htmlcov/
 .DS_Store
 .idea/
 .vscode/
+
+# model artifacts (never commit weights — attach to a release instead)
+models/
+*.pt

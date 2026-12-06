@@ -131,7 +131,14 @@ def build_detector(settings=None) -> Detector:
     from vigil.config import get_settings
 
     settings = settings or get_settings()
-    return YoloDetector(settings.yolo_model, confidence=settings.detection_confidence)
+    label_map: dict[str, str] | None = None
+    if settings.yolo_label_map is not None:
+        label_map = json.loads(Path(settings.yolo_label_map).read_text(encoding="utf-8"))
+    return YoloDetector(
+        settings.yolo_model,
+        confidence=settings.detection_confidence,
+        label_map=label_map,
+    )
 
 
 def load_zones(path: str | Path) -> dict[str, list[tuple[float, float]]]:

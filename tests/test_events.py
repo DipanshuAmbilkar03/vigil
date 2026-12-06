@@ -98,3 +98,27 @@ def test_observations_round_trip_json() -> None:
     frame = FrameObservations.model_validate(payload)
     assert frame.zones["excavation-restricted"][0] == (0.0, 0.2)
     assert len(frame.detections) == 5
+
+
+def test_label_aliases_from_finetuned_datasets() -> None:
+    """Datasets call them hardhat, hard-hat, safety vest... map them all."""
+    frame = _frame(
+        [
+            {"label": "person", "confidence": 0.95, "bbox": [0.40, 0.30, 0.55, 0.85]},
+            {"label": "hard-hat", "confidence": 0.90, "bbox": [0.43, 0.31, 0.52, 0.42]},
+            {"label": "safety vest", "confidence": 0.85, "bbox": [0.42, 0.50, 0.53, 0.68]},
+        ]
+    )
+    hazards = [event.hazard for event in generate_events(frame)]
+    assert HazardType.PPE_MISSING_HELMET not in hazards
+    assert HazardType.PPE_MISSING_VEST not in hazards
+
+
+def test_hat_alone_counts_as_head_protection() -> None:
+    frame = _frame(
+        [
+            {"label": "person", "confidence": 0.9, "bbox": [0.4, 0.3, 0.55, 0.85]},
+            {"label": "hat", "confidence": 0.9, "bbox": [0.43, 0.31, 0.52, 0.42]},
+        ]
+    )
+    assert HazardType.PPE_MISSING_HELMET not in [event.hazard for event in generate_events(frame)]
