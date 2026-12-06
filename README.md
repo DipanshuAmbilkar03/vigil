@@ -99,8 +99,13 @@ sample frame**. The page overlays every detection on the image and renders the
 cited reports beside it. It is a static page served by FastAPI itself — no second
 process, no JS build, no framework.
 
+![Vigil demo: PPE detections overlaid on a site frame, with three cited incident reports beside it](docs/demo.png)
+
 That is the whole loop in one screen: pixels → boxes → relational rules →
 retrieval → severity floor → verified citations.
+
+A 60-second recording plan, with the exact numbers to quote, is in
+[`docs/demo-script.md`](docs/demo-script.md).
 
 ---
 

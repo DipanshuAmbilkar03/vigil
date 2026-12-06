@@ -56,6 +56,23 @@ function labelColor(label) {
   return COLORS[label] || "#94a3b8";
 }
 
+function placeLabel(placed, x, top, width, height, bounds) {
+  const clashes = (y) =>
+    placed.some(
+      (r) => x < r.x + r.width && x + width > r.x && y < r.y + r.height && y + height > r.y,
+    );
+
+  let y = top;
+  let guard = 0;
+  while (clashes(y) && guard < 12) {
+    y += height + 2;
+    guard += 1;
+  }
+  y = Math.max(0, Math.min(y, bounds.height - height));
+  placed.push({ x, y, width, height });
+  return y;
+}
+
 function drawBoxes() {
   if (!lastDetections.length || !preview.naturalWidth || previewWrap.hidden) return;
   const rect = preview.getBoundingClientRect();
@@ -69,7 +86,10 @@ function drawBoxes() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
 
-  for (const detection of lastDetections) {
+  const area = (d) => (d.bbox[2] - d.bbox[0]) * (d.bbox[3] - d.bbox[1]);
+  const ordered = [...lastDetections].sort((a, b) => area(b) - area(a));
+
+  for (const detection of ordered) {
     const [x1, y1, x2, y2] = detection.bbox;
     const x = x1 * rect.width;
     const y = y1 * rect.height;
@@ -83,19 +103,39 @@ function drawBoxes() {
     ctx.setLineDash(dashed ? [5, 4] : []);
     ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([]);
+  }
 
+  const placed = [];
+  ctx.font = "600 11px ui-monospace, Menlo, monospace";
+  for (const detection of ordered) {
+    const color = labelColor(detection.label);
     const text = `${detection.label} ${Math.round(detection.confidence * 100)}%`;
-    ctx.font = "600 11px ui-monospace, Menlo, monospace";
     const width = ctx.measureText(text).width + 10;
-    const top = y > 17 ? y - 17 : y + 1;
+    const height = 16;
+    const x = Math.min(detection.bbox[0] * rect.width, rect.width - width);
+    const boxTop = detection.bbox[1] * rect.height;
+    const top = placeLabel(
+      placed,
+      x,
+      boxTop > height + 1 ? boxTop - height - 1 : boxTop + 1,
+      width,
+      height,
+      rect,
+    );
 
     ctx.globalAlpha = 0.92;
     ctx.fillStyle = color;
-    ctx.fillRect(x, top, width, 16);
+    ctx.fillRect(x, top, width, height);
     ctx.globalAlpha = 1;
     ctx.fillStyle = "#0b0d10";
     ctx.fillText(text, x + 5, top + 12);
   }
+}
+
+function prettyModel(model) {
+  if (!model) return "unknown model";
+  if (model === "fake-policy-responder") return "offline policy responder";
+  return model;
 }
 
 function reportCard(report) {
@@ -123,7 +163,7 @@ function reportCard(report) {
     span(`${report.camera_id} · ${report.frame_ref}`),
     span(`conf ${Math.round(report.confidence * 100)}%`),
     span(`${report.latency_ms} ms`),
-    span(report.model || "unknown model"),
+    span(prettyModel(report.model)),
   );
 
   card.append(top, summary, meta);
@@ -306,3 +346,9 @@ resetBtn.addEventListener("click", () => {
 });
 
 new ResizeObserver(() => drawBoxes()).observe(preview);
+
+// /demo/?sample=1 runs the bundled frame on load — handy for screenshots and
+// for a walkthrough that starts with a populated screen.
+if (new URLSearchParams(window.location.search).has("sample")) {
+  sampleBtn.click();
+}
