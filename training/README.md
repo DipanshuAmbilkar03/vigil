@@ -12,29 +12,51 @@ This folder contains a self-contained Kaggle notebook that produces:
 | `label_map.json` | dataset class names → Vigil canonical classes → `VIGIL_YOLO_LABEL_MAP` |
 | `vigil_metrics.json` | overall + per-class AP50, for the README table |
 
-## 1. Pick a dataset
+## 1. Dataset
 
-| Dataset | Classes | Notes |
-|---|---|---|
-| **Roboflow Universe — PPE detection** | person, helmet, vest, goggles, gloves… | Best fit. Search "PPE detection" on [universe.roboflow.com](https://universe.roboflow.com), export as **YOLOv11**, download the zip. ~2–5k images. |
-| **SHWD** (Safety Helmet Wearing Dataset) | hat, person | Large and clean, but its `person` boxes are **head regions**, not full bodies. Vigil's relational rule needs full-body persons, so treat SHWD as a helmet-detection-only run. |
-| Any Kaggle YOLO dataset | varies | `kaggle datasets list -s "ppe yolov8"` then attach it directly. |
+Use **[Construction Site Safety Image Dataset (Roboflow)](https://www.kaggle.com/datasets/snehilsanyal/construction-site-safety-image-dataset-roboflow)**,
+attached directly from Kaggle Datasets.
 
-You need a `person` class for the full pipeline. PPE boxes alone cannot answer
-"is *this person* missing a helmet".
+| | |
+|---|---|
+| Images | 2,801 |
+| Size | 0.23 GB |
+| Classes | `Hardhat`, `Mask`, `NO-Hardhat`, `NO-Mask`, `NO-Safety Vest`, `Person`, `Safety Cone`, `Safety Vest`, `machinery`, `vehicle` |
+| Layout | Roboflow YOLO: `train/`, `valid/`, `test/`, `data.yaml` |
+| License | CC BY 4.0 |
+
+It is the right fit for three reasons:
+
+1. It has `Person`, `Hardhat` and `Safety Vest` — the three classes Vigil needs.
+   The notebook's alias table already maps them (`hardhat → helmet`,
+   `safety vest → vest`), so no code changes.
+2. `NO-Hardhat` / `NO-Safety Vest` are ground-truth negatives. They are ignored
+   at inference, but they let us check whether the geometric rule (person box
+   with no helmet box over the head) agrees with the annotators.
+3. Roboflow layout is what the notebook already discovers and normalises.
+
+Small dataset, so expect modest AP50 — that is fine, the point is to prove the
+pipeline end to end. Do **not** use the 174-image `helmet`/`Vest` sets on
+Roboflow Universe: no `person` class, so the relational rule cannot run.
+
+**Upgrade path:** [SH17](https://www.kaggle.com/datasets/mugheesahmad/sh17-dataset-for-ppe-detection)
+(8,099 images, 17 classes, `Person`/`Helmet`/`Safety-vest`, CC BY-NC-SA). Better
+diversity, but 14 GB, non-commercial, and its flat `images/` + `train_files.txt`
+layout needs extra notebook work. Only move to it if the first model is too weak.
 
 ## 2. Run it on Kaggle
 
 1. **Create → Notebook** on Kaggle.
 2. **File → Import Notebook** → upload `kaggle_ppe_finetune.ipynb`.
-3. **Add Input** → your dataset (Roboflow zip uploaded as a Kaggle dataset — the notebook unpacks it, or a
-   public Kaggle dataset).
+3. **Add Input → Datasets** → search **"Construction Site Safety Image Dataset Roboflow"**
+   → add `snehilsanyal/construction-site-safety-image-dataset-roboflow`.
 4. **Settings → Accelerator → GPU T4 x2** (the notebook uses one GPU on purpose;
-   DDP on Kaggle restarts too often to be worth it).
+   DDP on Kaggle restarts too often to be worth it). **Internet on** for the
+   `pip install ultralytics` cell.
 5. **Run All**.
 
-Runtime: roughly **1–3 hours** for 60 epochs on 2–5k images with a T4. Free tier
-gives 30 GPU-hours per week.
+Runtime: roughly **1.5–2.5 hours** for 60 epochs on 2,801 images with a T4.
+Free tier gives 30 GPU-hours per week.
 
 If several `data.yaml` files are attached, the notebook picks the first one —
 override `DATASET_YAML` in cell 2.
