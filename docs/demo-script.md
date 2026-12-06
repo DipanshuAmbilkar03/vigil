@@ -33,7 +33,7 @@ keys or personal data. The default responder is offline and labelled
 | 0:15–0:27 | `/demo/?sample=1`, hover the boxes | "YOLO11s finds seven boxes — two workers, a helmet, and the negative PPE classes it was trained on. Missing gear is decided relationally: does a helmet box actually overlap this person's head?" |
 | 0:27–0:40 | Scroll the report cards | "Three reports. The worker on the ladder without a helmet is high severity. Both vest violations are medium. Each one cites the clause it rests on: HCS-2.2 and HCS-2.3." |
 | 0:40–0:50 | Expand "Why this severity", point at `grounded` | "Citations are verified in code, not by prompt. The clause id must be in the retrieved set and the quote must appear verbatim. If either check fails, the citation is stripped and the report goes to human review." |
-| 0:50–0:57 | Terminal: `uv run pytest -q`, then `uv run python evals/run_evals.py` | "Seventy-nine tests. Retrieval recall@1 0.86 with the reranker, grounding 1.00, zero severity-floor violations." |
+| 0:50–0:57 | Terminal: `uv run pytest -q`, then `uv run python evals/run_evals.py` | "Eighty-seven tests. Retrieval recall@1 0.86 with the reranker, grounding 1.00, zero severity-floor violations." |
 | 0:57–1:00 | Back to the demo | "Next is tracking, so one worker missing a helmet is one event, not one per frame." |
 
 ## Numbers to keep straight
@@ -45,7 +45,7 @@ keys or personal data. The default responder is offline and labelled
 | Person AP50 | 0.839 | same |
 | Retrieval recall@1 | 0.86 | `evals/` with the lexical reranker |
 | Grounding rate | 1.00 | `evals/` |
-| Tests | 79 | `uv run pytest -q` |
+| Tests | 87 | `uv run pytest -q` |
 
 ## Do not say
 

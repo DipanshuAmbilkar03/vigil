@@ -1,12 +1,14 @@
 services:
   db:
     image: pgvector/pgvector:pg16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: vigil
       POSTGRES_PASSWORD: vigil
       POSTGRES_DB: vigil
     ports:
-      - "5433:5432"
+      # Local-only: a production database must not be reachable from the host.
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -16,21 +18,51 @@ services:
       retries: 20
 
   api:
-    build: .
+    build:
+      context: .
+      args:
+        VIGIL_VISION: "${VIGIL_VISION:-1}"
+    restart: unless-stopped
+    init: true
     ports:
       - "8000:8000"
+    volumes:
+      # Fine-tuned weights live outside the image; mount them read-only.
+      - ./models:/app/models:ro
     environment:
       VIGIL_ENV: prod
       VIGIL_DATABASE_URL: postgresql+psycopg://vigil:vigil@db:5432/vigil
       VIGIL_VECTOR_BACKEND: pgvector
-      VIGIL_EMBEDDING_BACKEND: ${VIGIL_EMBEDDING_BACKEND:-hash}
-      VIGIL_LLM_BACKEND: ${VIGIL_LLM_BACKEND:-fake}
-      VIGIL_OPENAI_API_KEY: ${VIGIL_OPENAI_API_KEY:-}
-      VIGIL_ANTHROPIC_API_KEY: ${VIGIL_ANTHROPIC_API_KEY:-}
-      VIGIL_EMBEDDING_DIM: ${VIGIL_EMBEDDING_DIM:-384}
+      VIGIL_EMBEDDING_BACKEND: "${VIGIL_EMBEDDING_BACKEND:-hash}"
+      VIGIL_EMBEDDING_MODEL: "${VIGIL_EMBEDDING_MODEL:-text-embedding-3-small}"
+      VIGIL_EMBEDDING_DIM: "${VIGIL_EMBEDDING_DIM:-384}"
+      VIGIL_LLM_BACKEND: "${VIGIL_LLM_BACKEND:-fake}"
+      VIGIL_OPENAI_API_KEY: "${VIGIL_OPENAI_API_KEY:-}"
+      VIGIL_ANTHROPIC_API_KEY: "${VIGIL_ANTHROPIC_API_KEY:-}"
+      # Set this before exposing the service publicly.
+      VIGIL_API_KEY: "${VIGIL_API_KEY:-}"
+      VIGIL_CORS_ORIGINS: "${VIGIL_CORS_ORIGINS:-*}"
+      VIGIL_MAX_UPLOAD_MB: "${VIGIL_MAX_UPLOAD_MB:-15}"
+      # Point these at the release artifacts, e.g.
+      #   VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
+      #   VIGIL_YOLO_LABEL_MAP=models/label_map.json
+      VIGIL_YOLO_MODEL: "${VIGIL_YOLO_MODEL:-yolo11n.pt}"
+      VIGIL_YOLO_LABEL_MAP: "${VIGIL_YOLO_LABEL_MAP:-}"
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     command: >
       sh -c "vigil ingest data/policies --replace &&
              uvicorn vigil.api.main:app --host 0.0.0.0 --port 8000"

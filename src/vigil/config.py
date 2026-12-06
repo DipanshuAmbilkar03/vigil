@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -48,6 +49,30 @@ class Settings(BaseSettings):
     yolo_label_map: Path | None = None
     ppe_iou_threshold: float = 0.30
     detection_confidence: float = 0.35
+
+    # --- serving -----------------------------------------------------------
+    # JSON list or comma-separated. `*` is fine for local dev; set explicit
+    # origins in production.
+    cors_origins: Annotated[list[str], NoDecode] = ["*"]
+    # When set, every write endpoint requires `Authorization: Bearer <key>`.
+    api_key: SecretStr | None = None
+    max_upload_mb: int = Field(default=15, ge=1, le=100)
+
+    @field_validator("api_key", "yolo_label_map", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: Any) -> Any:
+        # docker compose passes unset env vars as ""; treat that as "not set".
+        return None if value in ("", None) else value
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_origins(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            raw = value.strip()
+            if raw.startswith("["):
+                return json.loads(raw)
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        return value
 
     @property
     def policies_dir(self) -> Path:

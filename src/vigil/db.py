@@ -24,6 +24,7 @@ from sqlalchemy import (
     create_engine,
     func,
     select,
+    text,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -179,6 +180,11 @@ class Repository:
                 }
                 for row in rows
             ]
+
+    def ping(self) -> None:
+        """Cheap readiness probe for the database."""
+        with self.engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
 
     def stats(self) -> dict[str, Any]:
         with self._session_scope() as session:

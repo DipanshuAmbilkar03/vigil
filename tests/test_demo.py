@@ -35,3 +35,12 @@ def test_demo_assets_are_available(client: TestClient) -> None:
         "/demo/site-two-workers.jpg",
     ):
         assert client.get(path).status_code == 200, path
+
+
+def test_demo_can_send_a_bearer_token(client: TestClient) -> None:
+    """The page must be usable against a key-protected deployment."""
+    page = client.get("/demo/").text
+    assert 'id="api-key"' in page
+    script = client.get("/demo/app.js").text
+    assert "Authorization" in script
+    assert "sessionStorage" in script

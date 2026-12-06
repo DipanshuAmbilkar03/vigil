@@ -70,7 +70,50 @@ body {
   font-size: 13px;
 }
 
-.topbar nav { display: flex; gap: 18px; }
+.topbar nav { display: flex; align-items: center; gap: 18px; }
+
+.key { position: relative; }
+.key summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+.key summary::-webkit-details-marker { display: none; }
+.key summary::after { content: " ▾"; font-size: 10px; }
+.key[open] summary { color: var(--text); }
+.key-pop {
+  position: absolute;
+  right: 0;
+  top: 28px;
+  z-index: 20;
+  width: 250px;
+  padding: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+.key-pop label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.key-pop input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.key-pop input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+.key-pop p { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 
 a {
   color: var(--muted);

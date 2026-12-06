@@ -107,6 +107,10 @@ retrieval → severity floor → verified citations.
 A 60-second recording plan, with the exact numbers to quote, is in
 [`docs/demo-script.md`](docs/demo-script.md).
 
+If the server sets `VIGIL_API_KEY`, open **API key** in the page header and
+paste the token. It is kept in `sessionStorage` for that tab only; the local demo
+needs no key.
+
 ---
 
 ## Design decisions
@@ -166,6 +170,12 @@ training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
 | `GET /reports` | List reports, filter with `?needs_review=true` |
 | `POST /reports/{id}/review` | Record a human decision |
 | `GET /stats` | Grounding rate, severity mix, review backlog |
+| `GET /health` | Backends, capabilities, chunk count |
+| `GET /ready` | 503 unless the database and vector store answer |
+
+Write endpoints (`/ingest`, `/analyze*`, `/review`) require
+`Authorization: Bearer <key>` when `VIGIL_API_KEY` is set. Reads stay open so
+health probes and dashboards work without a secret.
 
 ---
 
@@ -263,6 +273,32 @@ Both are covered by tests and both are visible in the eval output.
 
 ---
 
+## Deploy
+
+One container and one optional Postgres service. The default profile is SQLite +
+an in-process vector index; two environment variables switch it to Postgres +
+pgvector.
+
+```bash
+cp .env.example .env          # set VIGIL_API_KEY and, for real models, provider keys
+docker compose up -d --build
+curl -s localhost:8000/ready
+```
+
+The image runs as a non-root user, ships the vision extra by default, exposes
+`/health` and `/ready`, and mounts fine-tuned weights read-only from `models/`.
+A `v*` tag builds and publishes to GHCR through
+[`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+- [`docs/deployment.md`](docs/deployment.md) — environment matrix, Compose,
+  managed platforms, security checklist, troubleshooting.
+- [`docs/model-card.md`](docs/model-card.md) — intended use, metrics, failure
+  modes, privacy.
+- [`docs/resume-bullets.md`](docs/resume-bullets.md) — resume wording and the
+  three interview stories behind the numbers.
+
+---
+
 ## Scope
 
 **In:** single-frame and recorded-video analysis, policy grounding, severity
@@ -278,4 +314,7 @@ at the public-domain OSHA corpus for a production deployment.
 
 ## License
 
-MIT
+Code is MIT — see [`LICENSE`](LICENSE). The detector is fine-tuned on the
+CC BY 4.0 Construction Site Safety dataset; keep that attribution when
+redistributing the weights. The bundled policy corpus is synthetic and not legal
+advice.

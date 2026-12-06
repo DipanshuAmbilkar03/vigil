@@ -51,6 +51,28 @@ function span(text, className) {
   return node;
 }
 
+const API_KEY_STORAGE = "vigil-api-key";
+
+function apiKey() {
+  const field = $("api-key");
+  return (field?.value || sessionStorage.getItem(API_KEY_STORAGE) || "").trim();
+}
+
+function authHeaders() {
+  const key = apiKey();
+  return key ? { Authorization: `Bearer ${key}` } : {};
+}
+
+const keyField = $("api-key");
+if (keyField) {
+  keyField.value = sessionStorage.getItem(API_KEY_STORAGE) || "";
+  keyField.addEventListener("input", () => {
+    const value = keyField.value.trim();
+    if (value) sessionStorage.setItem(API_KEY_STORAGE, value);
+    else sessionStorage.removeItem(API_KEY_STORAGE);
+  });
+}
+
 function labelColor(label) {
   if (label.startsWith("no-") || label.includes("violation")) return "#f87171";
   return COLORS[label] || "#94a3b8";
@@ -240,7 +262,6 @@ async function analyze(file) {
     return;
   }
 
-  currentFile = file;
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = URL.createObjectURL(file);
   preview.src = objectUrl;
@@ -260,9 +281,18 @@ async function analyze(file) {
   try {
     const form = new FormData();
     form.append("file", file, file.name || "frame.jpg");
-    const response = await fetch("/analyze/image", { method: "POST", body: form });
+    const response = await fetch("/analyze/image", {
+      method: "POST",
+      headers: authHeaders(),
+      body: form,
+    });
     const body = await response.json().catch(() => ({}));
     if (token !== requestToken) return;
+    if (response.status === 401) {
+      throw new Error(
+        "This deployment requires an API key. Open “API key” in the header and paste it.",
+      );
+    }
     if (!response.ok) throw new Error(body.detail || `request failed (${response.status})`);
 
     lastDetections = body.detections || [];

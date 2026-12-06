@@ -1,0 +1,186 @@
+# Deployment
+
+Vigil ships as one container and one optional Postgres service. The default
+profile is deliberately boring: SQLite + an in-process vector index. Switch two
+environment variables and it runs on Postgres + pgvector.
+
+> Status: the SQLite + memory profile is exercised end to end in this repo
+> (tests, CLI, live HTTP with API-key auth and `/ready`). The Compose stack is
+> validated with `docker compose config`, but the image was not built here —
+> this development machine has no Docker daemon. Run
+> `docker compose up -d --build` once and the whole profile is verified.
+
+## Environment
+
+All settings use the `VIGIL_` prefix and can live in `.env`.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `VIGIL_ENV` | `dev` | `prod` in deployments |
+| `VIGIL_DATABASE_URL` | `sqlite:///./vigil.db` | Use `postgresql+psycopg://...` for production |
+| `VIGIL_VECTOR_BACKEND` | `memory` | `pgvector` in production |
+| `VIGIL_MEMORY_STORE_PATH` | `data/vector_store.json` | Only for the memory backend |
+| `VIGIL_LLM_BACKEND` | `fake` | `openai` or `anthropic` |
+| `VIGIL_OPENAI_API_KEY` / `VIGIL_ANTHROPIC_API_KEY` | unset | Required for real providers |
+| `VIGIL_EMBEDDING_BACKEND` | `hash` | `openai` in production |
+| `VIGIL_EMBEDDING_DIM` | `384` | Must match the model (`1536` for `text-embedding-3-small`) |
+| `VIGIL_API_KEY` | unset | When set, writes require `Authorization: Bearer <key>` |
+| `VIGIL_CORS_ORIGINS` | `*` | Comma-separated or JSON list |
+| `VIGIL_MAX_UPLOAD_MB` | `15` | Applies to images and policy files |
+| `VIGIL_YOLO_MODEL` | `yolo11n.pt` | Point at the fine-tuned weights |
+| `VIGIL_YOLO_LABEL_MAP` | unset | `models/label_map.json` for the fine-tune |
+
+Secrets belong in the platform's secret store (Fly secrets, Render env vars,
+GitHub Actions secrets), never in the image.
+
+## Option A — local, production-shaped
+
+```bash
+uv sync --extra vision
+uv run vigil ingest data/policies --replace
+
+export VIGIL_ENV=prod
+export VIGIL_API_KEY="$(openssl rand -hex 24)"
+export VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
+export VIGIL_YOLO_LABEL_MAP=models/label_map.json
+
+uv run uvicorn vigil.api.main:app --host 0.0.0.0 --port 8000
+```
+
+Checks:
+
+```bash
+curl -s localhost:8000/health | jq
+curl -s localhost:8000/ready | jq
+
+curl -s -X POST localhost:8000/analyze \
+  -H "Authorization: Bearer $VIGIL_API_KEY" \
+  -H 'content-type: application/json' \
+  --data @data/samples/north-03-hazard.json | jq '.[0].severity'
+```
+
+SQLite is single-writer. Keep **one** uvicorn worker on SQLite. With Postgres,
+`--workers 2` is fine; each worker opens its own pool connection and its own
+pgvector connection.
+
+When `VIGIL_API_KEY` is set, the demo page asks for it under **API key** in the
+header. The token stays in `sessionStorage`; it is never written to a cookie or
+a URL.
+
+## Option B — Docker Compose (Postgres + pgvector)
+
+```bash
+cp .env.example .env
+# edit .env: VIGIL_API_KEY, VIGIL_CORS_ORIGINS, and the YOLO paths
+
+docker compose up -d --build
+docker compose ps
+curl -s localhost:8000/ready | jq
+```
+
+What the stack does:
+
+- `db`: `pgvector/pgvector:pg16`, data in the `pgdata` volume, published on
+  `127.0.0.1:5433` only.
+- `api`: builds the image with the vision extra, mounts `./models` read-only,
+  ingests `data/policies` on start, then serves on `:8000`.
+- Both have health checks and `restart: unless-stopped`; the API waits for the
+  database.
+
+To use the fine-tuned detector, set in `.env`:
+
+```dotenv
+VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
+VIGIL_YOLO_LABEL_MAP=models/label_map.json
+```
+
+Weights are gitignored and mounted from the host. Download them from the GitHub
+release (or your Kaggle output) into `models/` first.
+
+Slim reasoning-only image:
+
+```bash
+docker build --build-arg VIGIL_VISION=0 -t vigil:slim .
+```
+
+## Option C — managed platform
+
+Any platform that runs a Dockerfile works (Render, Railway, Fly.io, ECS):
+
+- Port **8000**, health check **`/ready`**.
+- At least **1 GB** RAM for the vision image (torch + YOLO11s); 2 GB is
+  comfortable.
+- Mount a volume for SQLite, or use managed Postgres with the `vector`
+  extension. `PgVectorStore` creates the extension and table on first connect.
+- Set `VIGIL_API_KEY` and `VIGIL_CORS_ORIGINS`; terminate TLS at the platform.
+
+Fly.io example:
+
+```bash
+fly launch --no-deploy --dockerfile Dockerfile
+fly secrets set VIGIL_API_KEY=... VIGIL_LLM_BACKEND=openai VIGIL_OPENAI_API_KEY=...
+fly deploy
+```
+
+## Publishing the image
+
+`.github/workflows/release.yml` builds and pushes to GHCR when a `v*` tag is
+pushed:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+# -> ghcr.io/<owner>/vigil:v1.0.0 and :latest
+```
+
+Then `docker run -p 8000:8000 -v "$PWD/models:/app/models:ro" \
+  -e VIGIL_API_KEY=... ghcr.io/<owner>/vigil:v1.0.0`.
+
+## Weights and releases
+
+The repository intentionally does not contain model weights. Attach these to a
+GitHub release:
+
+- `vigil-ppe-yolo11s.pt` (19 MB)
+- `label_map.json`
+- `vigil_metrics.json`
+
+The dataset is CC BY 4.0; keep the attribution from `training/README.md` when
+redistributing the weights.
+
+## Operations
+
+- **Health**: `/health` reports backends and capabilities; `/ready` returns 503
+  if the database or vector store is unreachable.
+- **Logs**: uvicorn access logs plus application exceptions; ship stdout.
+- **Backups**: `docker compose exec db pg_dump -U vigil vigil > backup.sql`.
+- **Audit**: every event, report and review is stored in SQL; the exact report
+  JSON is preserved alongside the typed columns.
+- **Upgrades**: `docker compose pull && docker compose up -d` for the published
+  image, or rebuild. Database schema is created idempotently on startup.
+- **Scaling**: one API process per container is enough for a demo. Beyond that,
+  put the detector on its own worker and send `POST /analyze/events` from the
+  edge — the API already supports that split.
+
+## Security checklist
+
+- [ ] `VIGIL_API_KEY` set, passed as `Authorization: Bearer`
+- [ ] `VIGIL_CORS_ORIGINS` restricted to the real frontend origin
+- [ ] TLS terminated in front of the app
+- [ ] Rate limit `/analyze/image` at the proxy (it is CPU-bound)
+- [ ] Postgres not published publicly (compose binds to `127.0.0.1`)
+- [ ] Upload limit kept at 15 MB or lower
+- [ ] No `.env`, keys, or weights committed
+- [ ] Container runs as a non-root user (uid 10001)
+- [ ] Human review enabled for `needs_human_review` reports
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| `/ready` 503 | Postgres not up yet, or wrong `VIGIL_DATABASE_URL` |
+| `/analyze/image` 501 | image built with `VIGIL_VISION=0` |
+| `/analyze/image` 500, "could not read image" | corrupt/unsupported upload |
+| `/analyze/image` 401 | `VIGIL_API_KEY` set; send the bearer token |
+| Empty `reports` on a photo | COCO `yolo11n.pt` is still configured (it has no PPE classes) |
+| `pgvector` extension missing | use the `pgvector/pgvector` image, not plain `postgres` |

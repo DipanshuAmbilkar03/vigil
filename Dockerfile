@@ -1,11 +1,17 @@
 FROM python:3.12-slim
 
+# Pin the resolver that produced uv.lock so builds are reproducible.
+ARG UV_VERSION=0.13.6
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
-    UV_COMPILE_BYTECODE=1
+    UV_COMPILE_BYTECODE=1 \
+    VIGIL_ENV=prod \
+    VIGIL_DATABASE_URL=sqlite:////app/data/vigil.db \
+    VIGIL_MEMORY_STORE_PATH=/app/data/vector_store.json
 
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir "uv==${UV_VERSION}"
 
 WORKDIR /app
 
@@ -25,10 +31,18 @@ RUN if [ "$VIGIL_VISION" = "1" ]; then \
         uv sync --frozen --no-dev --extra vision; \
     else \
         uv sync --frozen --no-dev; \
-    fi
+    fi \
+    && mkdir -p /app/data \
+    && useradd --create-home --uid 10001 vigil \
+    && chown -R vigil:vigil /app
 
 ENV PATH="/app/.venv/bin:$PATH"
 
+USER vigil
+
 EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)" || exit 1
 
 CMD ["uvicorn", "vigil.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

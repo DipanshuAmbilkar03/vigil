@@ -9,11 +9,23 @@ the edge box runs YOLO and ships structured observations.
 from __future__ import annotations
 
 import json
+import secrets
 import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 
 from vigil.api.deps import Services
 from vigil.schemas import (
@@ -31,6 +43,32 @@ router = APIRouter()
 
 def services(request: Request) -> Services:
     return request.app.state.services
+
+
+def require_api_key(request: Request) -> None:
+    """Optional bearer auth for write endpoints.
+
+    Off by default (local demo). Set `VIGIL_API_KEY` in a deployed environment
+    and every mutating route requires `Authorization: Bearer <key>`.
+    """
+    expected = services(request).settings.api_key
+    if expected is None:
+        return
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not secrets.compare_digest(token, expected.get_secret_value()):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "missing or invalid API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def check_upload(size: int, limit_mb: int, label: str) -> None:
+    if size > limit_mb * 1024 * 1024:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"{label} exceeds the {limit_mb} MB upload limit",
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -53,10 +91,38 @@ def health(request: Request) -> dict[str, object]:
     }
 
 
+@router.get("/ready")
+def ready(request: Request, response: Response) -> dict[str, object]:
+    """Readiness probe: 200 only when the database and vector store answer."""
+    svc = services(request)
+    checks: dict[str, bool] = {}
+    try:
+        svc.repo.ping()
+        checks["database"] = True
+    except Exception:  # pragma: no cover - depends on a broken deployment
+        checks["database"] = False
+    try:
+        len(svc.store)
+        checks["vector_store"] = True
+    except Exception:  # pragma: no cover - depends on a broken deployment
+        checks["vector_store"] = False
+    healthy = all(checks.values())
+    response.status_code = status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE
+    return {
+        "status": "ready" if healthy else "not_ready",
+        "checks": checks,
+        "detector": yolo_available(),
+    }
+
+
 # --------------------------------------------------------------------------- #
 # policy corpus
 # --------------------------------------------------------------------------- #
-@router.post("/ingest", response_model=IngestResult)
+@router.post(
+    "/ingest",
+    response_model=IngestResult,
+    dependencies=[Depends(require_api_key)],
+)
 async def ingest(
     request: Request,
     files: Annotated[list[UploadFile], File(description="Policy files (.md, .txt, .pdf)")],
@@ -68,8 +134,10 @@ async def ingest(
     with tempfile.TemporaryDirectory() as tmp:
         paths: list[Path] = []
         for upload in files:
+            data = await upload.read()
+            check_upload(len(data), svc.settings.max_upload_mb, upload.filename or "file")
             target = Path(tmp) / Path(upload.filename or "upload.md").name
-            target.write_bytes(await upload.read())
+            target.write_bytes(data)
             paths.append(target)
         try:
             result = ingest_files(paths, svc.store, svc.embedder, replace=replace)
@@ -92,7 +160,11 @@ def search(
 # --------------------------------------------------------------------------- #
 # analysis
 # --------------------------------------------------------------------------- #
-@router.post("/analyze", response_model=list[IncidentReport])
+@router.post(
+    "/analyze",
+    response_model=list[IncidentReport],
+    dependencies=[Depends(require_api_key)],
+)
 def analyze(request: Request, observations: FrameObservations) -> list[IncidentReport]:
     """Analyse a recorded frame observation with no detector in the loop."""
     svc = services(request)
@@ -104,7 +176,11 @@ def analyze(request: Request, observations: FrameObservations) -> list[IncidentR
     return reports
 
 
-@router.post("/analyze/events", response_model=list[IncidentReport])
+@router.post(
+    "/analyze/events",
+    response_model=list[IncidentReport],
+    dependencies=[Depends(require_api_key)],
+)
 def analyze_events(request: Request, events: list[SafetyEvent]) -> list[IncidentReport]:
     """Analyse pre-built events — used when the edge device owns event logic."""
     svc = services(request)
@@ -115,13 +191,15 @@ def analyze_events(request: Request, events: list[SafetyEvent]) -> list[Incident
     return reports
 
 
-@router.post("/analyze/image")
+@router.post("/analyze/image", dependencies=[Depends(require_api_key)])
 async def analyze_image(
     request: Request,
     file: Annotated[UploadFile, File()],
     zones: Annotated[str | None, Form()] = None,
 ) -> dict[str, object]:
     svc = services(request)
+    payload = await file.read()
+    check_upload(len(payload), svc.settings.max_upload_mb, "image")
     if not yolo_available():
         raise HTTPException(
             status.HTTP_501_NOT_IMPLEMENTED,
@@ -131,7 +209,6 @@ async def analyze_image(
     from vigil.vision.detector import build_detector
 
     zone_map = load_zones_str(zones) if zones else {}
-    payload = await file.read()
     try:
         detector = build_detector(svc.settings)
         observations = detector.detect(
@@ -174,7 +251,7 @@ def get_report(request: Request, event_id: str) -> dict[str, object]:
     return {"report": report, "reviews": repo.reviews_for(event_id)}
 
 
-@router.post("/reports/{event_id}/review")
+@router.post("/reports/{event_id}/review", dependencies=[Depends(require_api_key)])
 def review(
     request: Request,
     event_id: str,
