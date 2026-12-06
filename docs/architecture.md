@@ -108,9 +108,11 @@ and persists to JSON, which is what the tests and demo use.
 
 ## Known limits
 
-* Detection: the default YOLO11n checkpoint is COCO-trained — it has `person`
-  but not PPE classes. You need PPE weights for real footage. The repo keeps the
-  detector behind a protocol so swapping weights is a config change.
+* Detection: the shipped checkpoint is YOLO11s fine-tuned on 2,801 construction
+  site images (mAP50 0.826, helmet 0.903, person 0.839). It is single-frame — no
+  tracking — and trained at 640 px on one dataset's camera characteristics, so
+  small or distant workers are the failure mode. The detector stays behind a
+  protocol, so swapping weights is a config change.
 * PDF ingestion is page-level, not clause-level. A layout parser (docling) is
   the upgrade path; the chunker already supports clause ids.
 * The offline embedder is a hashing bag-of-words. It is deterministic and fast,
@@ -123,8 +125,9 @@ and persists to JSON, which is what the tests and demo use.
 
 ## Next steps, ordered by value
 
-1. PPE fine-tune on a public dataset + mAP@50 in the eval table.
+1. Video ingestion with tracking and dwell-time rules, so one worker missing a
+   helmet becomes one event, not one per frame.
 2. Cross-encoder reranker, measured against the lexical arm.
-3. Video ingestion with tracking and dwell-time rules.
-4. LangGraph `interrupt()` for resumable review.
-5. Multi-camera ingest with a queue.
+3. LangGraph `interrupt()` for resumable review.
+4. Multi-camera ingest with a queue.
+5. Retrain at `imgsz=960` or tile frames to lift small-object recall.

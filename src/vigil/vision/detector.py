@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from vigil.schemas import Detection, FrameObservations
 
@@ -84,7 +84,10 @@ class YoloDetector:
             frame_ref = frame_ref if frame_ref != "frame" else Path(image).name
 
         height, width = array.shape[:2]
-        result = self.model.predict(array, conf=self.confidence, verbose=False)[0]
+        # ultralytics' return type is a union that includes raw Tensor and
+        # iterators; the real value is a list of Results, so narrow explicitly.
+        predictions = cast(Any, self.model.predict(array, conf=self.confidence, verbose=False))
+        result = predictions[0]
 
         detections: list[Detection] = []
         names: dict[int, str] = result.names

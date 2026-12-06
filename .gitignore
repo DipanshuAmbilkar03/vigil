@@ -24,3 +24,8 @@ htmlcov/
 # model artifacts (never commit weights — attach to a release instead)
 models/
 *.pt
+
+# datasets and Kaggle exports (large, reproducible)
+training/archive/
+training/archive.zip
+training/kaggle outputs/

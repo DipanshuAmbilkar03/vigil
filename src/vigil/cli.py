@@ -1,4 +1,7 @@
-"""Command line interface: `vigil ingest`, `vigil search`, `vigil analyze`, `vigil serve`."""
+"""Command line interface.
+
+`vigil ingest`, `vigil search`, `vigil analyze`, `vigil detect`, `vigil serve`.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +19,16 @@ from vigil.vision.events import generate_events
 
 def _services(settings=None):
     return build_services(settings or get_settings())
+
+
+def _analyze_events(svc, events):
+    reports = []
+    for event in events:
+        report = svc.agent.analyze(event)
+        svc.repo.save_event(event)
+        svc.repo.save_report(report)
+        reports.append(report)
+    return reports
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:
@@ -50,14 +63,33 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     if not events:
         print("no hazards detected in this frame")
         return 0
-    reports = []
-    for event in events:
-        report = svc.agent.analyze(event)
-        svc.repo.save_event(event)
-        svc.repo.save_report(report)
-        reports.append(report)
+    reports = _analyze_events(svc, events)
     payload = [report.model_dump(mode="json") for report in reports]
     print(json.dumps(payload, indent=2))
+    return 0
+
+
+def cmd_detect(args: argparse.Namespace) -> int:
+    """Run the configured YOLO model on one image, then the full agent."""
+    svc = _services()
+    from vigil.vision.detector import build_detector, load_zones
+
+    detector = build_detector(svc.settings)
+    zones = load_zones(args.zones) if args.zones else {}
+    observations = detector.detect(args.image, camera_id=args.camera_id, zones=zones)
+
+    if args.observations_out:
+        Path(args.observations_out).write_text(
+            observations.model_dump_json(indent=2), encoding="utf-8"
+        )
+
+    events = generate_events(observations, ppe_iou_threshold=svc.settings.ppe_iou_threshold)
+    if not events:
+        print(f"no hazards detected in {args.image} ({len(observations.detections)} detections)")
+        return 0
+
+    reports = _analyze_events(svc, events)
+    print(json.dumps([report.model_dump(mode="json") for report in reports], indent=2))
     return 0
 
 
@@ -90,6 +122,13 @@ def build_parser() -> argparse.ArgumentParser:
     analyze = sub.add_parser("analyze", help="analyse a recorded observation JSON")
     analyze.add_argument("path")
     analyze.set_defaults(func=cmd_analyze)
+
+    detect = sub.add_parser("detect", help="run the YOLO detector on one image")
+    detect.add_argument("image")
+    detect.add_argument("--zones", help="JSON file with named restrict-zone polygons")
+    detect.add_argument("--camera-id", default="cam-01")
+    detect.add_argument("--observations-out", help="write the raw observations JSON")
+    detect.set_defaults(func=cmd_detect)
 
     stats = sub.add_parser("stats", help="report statistics")
     stats.set_defaults(func=cmd_stats)

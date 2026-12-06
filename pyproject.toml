@@ -32,6 +32,10 @@ dependencies = [
 
 [project.optional-dependencies]
 vision = [
+  # torch/torchvision are direct deps so the CPU index below actually applies;
+  # ultralytics would otherwise pull the CUDA build transitively.
+  "torch>=2.3",
+  "torchvision>=0.18",
   "ultralytics>=8.3",
   "opencv-python-headless>=4.10",
 ]
@@ -59,6 +63,8 @@ filterwarnings = ["ignore::DeprecationWarning"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Notebooks run on Kaggle and are uploaded as artifacts, not imported by the package.
+extend-exclude = ["*.ipynb"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
@@ -69,3 +75,15 @@ python_version = "3.11"
 warn_unused_ignores = true
 ignore_missing_imports = true
 packages = ["vigil"]
+
+# Vigil's demo path is CPU-only: fine-tuning happens on Kaggle, and inference
+# on a single frame does not need CUDA. Pointing torch at the CPU index avoids
+# pulling ~4 GB of NVIDIA libraries onto a laptop.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }

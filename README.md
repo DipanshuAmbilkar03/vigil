@@ -145,22 +145,40 @@ training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
 
 ## Detector
 
-The default checkpoint is COCO `yolo11n`: it detects `person`, not PPE. The
-vision layer is therefore validated against recorded observations, not against
-real footage yet.
+The fine-tuned checkpoint is **YOLO11s**, trained for 60 epochs at 640 px on the
+[Roboflow Construction Site Safety](https://universe.roboflow.com/roboflow-universe-projects/construction-site-safety)
+dataset (2,801 images, 10 classes, CC BY 4.0). Three classes map into Vigil's
+canonical set — `Hardhat → helmet`, `Safety Vest → vest`, `Person → person` —
+and `NO-Hardhat` / `NO-Safety Vest` are ignored at inference. The relational rule
+in `vision/events.py` decides whether a *specific person* is missing PPE, so the
+detector never has to make that judgement itself.
 
-Fine-tuning is one Kaggle notebook away — see [`training/`](training/README.md).
-It exports weights plus a `label_map.json`, and the runtime picks both up with
-two environment variables.
+| model | mAP50 | mAP50-95 | helmet AP50 | person AP50 | vest AP50 |
+|---|---:|---:|---:|---:|---:|
+| yolo11n (COCO, zero-shot) | not measured | — | — | — | — |
+| yolo11s + PPE fine-tune (60 ep) | **0.826** | 0.541 | 0.903 | 0.839 | 0.908 |
 
-| model | mAP50 | helmet AP50 | person AP50 |
-|---|---:|---:|---:|
-| yolo11n (COCO, zero-shot) | not measured | — | — |
-| yolo11s + PPE fine-tune | *pending* | *pending* | *pending* |
+Measured on the dataset's validation split (114 images, 593 boxes): precision
+0.897, recall 0.766. That split also drove best-checkpoint selection, so treat
+0.826 as an optimistic estimate — the 82-image test split was never used. The
+weakest classes are `vehicle` (0.653) and `NO-Hardhat` (0.740) — both rare and
+visually ambiguous at 640 px.
 
-> Run the notebook → drop the two numbers here. Per-class AP matters more than
-> the headline: a model at 0.85 overall with 0.52 on helmets is not a safety
-> model.
+> The number that matters is `helmet AP50`, not the headline mAP: a model at
+> 0.85 overall with 0.52 on helmets is not a safety model.
+
+Weights are not committed (see `.gitignore`). Drop them into `models/` and run
+the detector on a frame:
+
+```bash
+export VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
+export VIGIL_YOLO_LABEL_MAP=models/label_map.json
+uv run vigil detect data/samples/site-two-workers.jpg
+```
+
+That sample is a held-out frame from the same dataset (CC BY 4.0): two workers,
+one on a ladder without a helmet. Expected output is three grounded reports —
+one high-severity helmet violation and two medium-severity vest violations.
 
 ---
 

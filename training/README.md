@@ -1,10 +1,11 @@
 # Detector fine-tuning
 
-The reasoning stack (retrieval, grounding, severity) is fully evaluated. The one
-number still missing is **detector mAP**, because the default `yolo11n.pt`
-checkpoint is COCO-trained: it knows `person`, not `helmet`.
+The reasoning stack (retrieval, grounding, severity) is fully evaluated, and the
+detector is fine-tuned and measured: **mAP50 0.826**, helmet AP50 **0.903**,
+person AP50 **0.839** (YOLO11s, 60 epochs, 640 px, one Kaggle T4).
 
-This folder contains a self-contained Kaggle notebook that produces:
+This folder contains the self-contained Kaggle notebook that produced it, plus
+the run's artifacts. The notebook exports:
 
 | Artifact | Purpose |
 |---|---|
@@ -61,25 +62,43 @@ Free tier gives 30 GPU-hours per week.
 If several `data.yaml` files are attached, the notebook picks the first one —
 override `DATASET_YAML` in cell 2.
 
-## 3. Read the output
+## 3. Result
 
-`vigil_metrics.json` contains:
+The run (seed 0) produced `vigil_metrics.json`:
 
 ```json
 {
   "metrics": {
-    "mAP50": 0.0,
-    "mAP50_95": 0.0,
-    "precision": 0.0,
-    "recall": 0.0,
-    "per_class_AP50": { "person": 0.0, "helmet": 0.0, "vest": 0.0 }
+    "mAP50": 0.8261,
+    "mAP50_95": 0.5408,
+    "precision": 0.8973,
+    "recall": 0.7663,
+    "per_class_AP50": {
+      "Hardhat": 0.9027,
+      "Mask": 0.9235,
+      "NO-Hardhat": 0.7398,
+      "NO-Mask": 0.6728,
+      "NO-Safety Vest": 0.7926,
+      "Person": 0.8388,
+      "Safety Cone": 0.9029,
+      "Safety Vest": 0.9075,
+      "machinery": 0.9275,
+      "vehicle": 0.6529
+    }
   }
 }
 ```
 
-Report **per-class AP50 for `helmet` and `person`**, not just the overall number.
-A model that scores 0.85 overall but 0.52 on helmets is not a safety model, and
-saying so in an interview is worth more than the headline number.
+Measured on the **validation** split (114 images, 593 boxes). That split also
+drove best-checkpoint selection, so it is an optimistic estimate; the 82-image
+**test** split was never used.
+
+Read **per-class AP50 for `helmet` and `person`**, not just the overall number.
+Helmet (0.903) and vest (0.908) are strong because they are bright, high-contrast
+objects. The weak classes are `vehicle` (0.653), `NO-Mask` (0.673) and
+`NO-Hardhat` (0.740) — rare, small, and visually ambiguous at 640 px. Recall
+(0.766) is the number to watch for a safety system: a missed person is worse than
+a spurious helmet box.
 
 ## 4. Wire it into Vigil
 
@@ -92,38 +111,57 @@ mv ~/Downloads/label_map.json models/
 export VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
 export VIGIL_YOLO_LABEL_MAP=models/label_map.json
 uv sync --extra vision
-uv run vigil analyze data/samples/north-03-hazard.json
+uv run vigil detect path/to/frame.jpg
+uv run vigil analyze data/samples/north-03-hazard.json   # recorded observations, no torch
 ```
 
-`label_map.json` maps whatever the dataset calls its classes onto the three names
-the rule engine understands:
+`label_map.json` maps the dataset's class names onto the three names the rule
+engine understands. Keys are case-sensitive and must match the model exactly:
 
 ```json
 {
-  "hardhat": "helmet",
-  "safety vest": "vest",
-  "person": "person"
+  "Hardhat": "helmet",
+  "Person": "person",
+  "Safety Vest": "vest"
 }
 ```
 
-Unmapped classes are ignored at inference. The canonical alias sets live in
-`src/vigil/vision/events.py`, so a dataset that already uses `helmet` / `vest` /
-`person` needs no label map at all.
+The `NO-Hardhat` / `NO-Safety Vest` classes are deliberately left unmapped: at
+inference they are ignored, and the geometric rule in `vision/events.py` decides
+whether a person is missing PPE. That keeps one source of truth for the decision.
 
-## 5. What to send back
+## 5. Reproducing this run
 
-Paste the contents of `vigil_metrics.json` (or upload it). The README's detector
-row gets filled from it, with the caveat and the confusion matrix noted.
+| setting | value |
+|---|---|
+| base model | `yolo11s.pt` |
+| epochs | 60 (early-stop patience 15) |
+| image size | 640 |
+| batch | 32, single T4 (`device=0`) |
+| optimizer | auto, cosine schedule, seed 0 |
+| augmentation | HSV jitter, horizontal flip, mosaic (closed for the last 10 epochs) |
+
+The 2,605 / 114 / 82 split comes from the Roboflow export. Checkpoint selection
+uses the 114-image validation split; the 82-image test split is untouched. A
+second run will not match these numbers exactly (hardware and library versions
+differ), but should land within a point or two of mAP50 0.83.
+
+The artifacts from this run are in `kaggle outputs/` (weights, `label_map.json`,
+`vigil_metrics.json`) and copied into `models/` for local inference. Weights are
+gitignored and belong in a release, not in git.
 
 ## Honest caveats
 
 - **Small-object recall is the real problem.** Helmets are a few dozen pixels in
-  a 1080p frame. Downscaling to 640 for training loses them. If AP50 for helmets
-  is poor, retrain at `imgsz=960` or tile the frames — and say that in the writeup.
+  a 1080p frame. Downscaling to 640 for training loses them. Recall here is
+  0.766; the fix is `imgsz=960`, tiling, or more close-up frames — not a bigger
+  headline mAP.
 - **Class imbalance is severe.** Thousands of `person` boxes, hundreds of
-  `helmet`, tens of `vest`. `ultralytics` does not reweight by default.
+  `helmet`, tens of `vest`. `ultralytics` does not reweight by default, which is
+  visible in the weak `NO-*` APs.
 - **The validation split is only as good as the dataset.** Roboflow exports are
   usually split by image, but near-duplicate frames can leak across splits and
-  inflate mAP. Say so if you cannot verify it.
+  inflate mAP. The 0.826 was measured on `valid`, which also selected the
+  checkpoint.
 - **COCO `person` ≠ site worker.** A model fine-tuned on one site's camera angle
   will not transfer to another site. That is a deployment finding, not a bug.

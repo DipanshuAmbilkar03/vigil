@@ -65,6 +65,11 @@ reviewer; it does not replace sign-off.
 
 ## Current status
 
-The reasoning path is complete and evaluated. The vision path is implemented and
-tested against recorded observations; production detection needs PPE-specific
-weights, which is the next step.
+The reasoning path is complete and evaluated: recall@1 0.86, MRR 0.93, grounding
+1.00, zero severity-floor violations. The vision path now runs end to end on real
+footage with a fine-tuned YOLO11s — mAP50 0.826, helmet AP50 0.903 — trained on
+2,801 construction-site images. Remaining work is the demo UI and the recorded
+walkthrough.
+
+Known limits are tracked in `docs/architecture.md`: single-frame inference (no
+tracking), one site's camera characteristics, and 640 px small-object recall.
