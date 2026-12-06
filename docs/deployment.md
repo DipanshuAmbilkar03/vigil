@@ -5,10 +5,13 @@ profile is deliberately boring: SQLite + an in-process vector index. Switch two
 environment variables and it runs on Postgres + pgvector.
 
 > Status: the SQLite + memory profile is exercised end to end in this repo
-> (tests, CLI, live HTTP with API-key auth and `/ready`). The Compose stack is
-> validated with `docker compose config`, but the image was not built here —
-> this development machine has no Docker daemon. Run
-> `docker compose up -d --build` once and the whole profile is verified.
+> (tests, CLI, live HTTP with API-key auth and `/ready`). The Docker image is
+> built and smoke-tested by `.github/workflows/release.yml` on GitHub Actions:
+> it starts the published container, waits for `/ready`, imports Ultralytics and
+> torch, ingests the policy corpus over HTTP, and asserts four grounded reports.
+> This development machine has no Docker daemon, so Compose itself (Postgres +
+> pgvector) is validated with `docker compose config`; run it once on a Docker
+> host to verify that profile.
 
 ## Environment
 

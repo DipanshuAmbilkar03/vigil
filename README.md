@@ -287,7 +287,8 @@ curl -s localhost:8000/ready
 
 The image runs as a non-root user, ships the vision extra by default, exposes
 `/health` and `/ready`, and mounts fine-tuned weights read-only from `models/`.
-A `v*` tag builds and publishes to GHCR through
+A `v*` tag builds the image, starts it, ingests the policy corpus, asserts four
+grounded reports, and publishes to GHCR through
 [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 - [`docs/deployment.md`](docs/deployment.md) — environment matrix, Compose,

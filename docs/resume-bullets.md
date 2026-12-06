@@ -27,7 +27,8 @@ claim cites a verified policy clause.
   severity-floor violations across the eval suite.
 - Shipped a production-shaped service: API-key auth, upload limits,
   health/readiness probes, SQLAlchemy audit trail, Docker Compose with Postgres +
-  pgvector, GHCR release workflow, **87 tests**, and clean `ruff`/`mypy`.
+  pgvector, and a GHCR release workflow that builds, smoke-tests, and publishes
+  the container, **87 tests**, and clean `ruff`/`mypy`.
 - Built a zero-dependency demo UI served by FastAPI itself; the whole stack runs
   offline with a deterministic responder and hash embeddings, and switches to
   OpenAI/Anthropic + pgvector through environment variables.
