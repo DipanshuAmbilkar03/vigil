@@ -30,7 +30,7 @@ COPY evals ./evals
 COPY docker-entrypoint.sh /usr/local/bin/vigil-entrypoint
 RUN chmod +x /usr/local/bin/vigil-entrypoint
 
-# Vision (YOLO + CPU torch) is on by default so /analyze/image and the demo page
+# Vision (YOLO + CPU torch) is on by default so /analyze/image and the console
 # work in the container. Slim reasoning-only image:
 #   docker build --build-arg VIGIL_VISION=0 .
 ARG VIGIL_VISION=1

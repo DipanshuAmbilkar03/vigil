@@ -66,7 +66,7 @@ SQLite is single-writer. Keep **one** uvicorn worker on SQLite. With Postgres,
 `--workers 2` is fine; each worker opens its own pool connection and its own
 pgvector connection.
 
-When `VIGIL_API_KEY` is set, the demo page asks for it under **API key** in the
+When `VIGIL_API_KEY` is set, the console asks for it under **API key** in the
 header. The token stays in `sessionStorage`; it is never written to a cookie or
 a URL.
 
@@ -134,9 +134,9 @@ fly deploy
 pushed:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
-# -> ghcr.io/<owner>/vigil:v1.0.0 and :latest
+git tag v1.1.0
+git push origin v1.1.0
+# -> ghcr.io/<owner>/vigil:v1.1.0 and :latest
 ```
 
 Then:
@@ -146,7 +146,7 @@ docker run -d --name vigil -p 8000:8000 \
   -v "$PWD/models:/app/models:ro" \
   -v vigil-data:/app/data \
   -e VIGIL_API_KEY=... \
-  ghcr.io/<owner>/vigil:v1.0.0
+  ghcr.io/<owner>/vigil:v1.1.0
 ```
 
 The image seeds `data/policies` on boot and exposes `/ready`; `vigil-data` keeps
@@ -159,13 +159,13 @@ From a clean checkout with the weights in `models/`:
 
 ```bash
 gh repo create vigil --public --source=. --remote=origin --push
-git tag v1.0.0
-git push origin v1.0.0
-gh release create v1.0.0 \
+git tag v1.1.0
+git push origin v1.1.0
+gh release create v1.1.0 \
   models/vigil-ppe-yolo11s.pt \
   models/label_map.json \
   models/vigil_metrics.json \
-  --title "v1.0.0 — fine-tuned detector + deployable service" \
+  --title "v1.1.0 — safety operations console + fine-tuned detector" \
   --notes "YOLO11s PPE weights, class map, and validation metrics."
 ```
 

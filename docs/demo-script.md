@@ -1,7 +1,8 @@
 # 60-second walkthrough
 
 A single take is enough. The goal is not to tour every file — it is to show one
-frame becoming a cited report, and to make the verification claim credible.
+frame becoming a cited report, then show that the report is reviewable and the
+policy basis is inspectable.
 
 ## Before recording
 
@@ -16,8 +17,9 @@ uv run vigil serve
 
 Open two tabs and leave them warm:
 
-- `http://localhost:8000/demo/?sample=1` — the sample runs on load, so the first
-  frame of the recording is already populated.
+- `http://localhost:8000/app/?sample=1` — the sample runs on load, so the first
+  frame of the recording is already populated. Add the second frame during the
+  take to show queueing.
 - `http://localhost:8000/docs` — optional, only if you want to mention the API.
 
 Record at 1440×900 or larger. Hide the browser bookmarks bar; close anything with
@@ -30,11 +32,11 @@ keys or personal data. The default responder is offline and labelled
 |---|---|---|
 | 0:00–0:07 | Title / README top | "Sites record thousands of hours of CCTV and review almost none of it. Violations are found weeks late, and the reports cite regulations from memory." |
 | 0:07–0:15 | Architecture diagram | "Vigil turns one frame into a cited incident report. It is not a chatbot over images: perception produces structured facts, then the policy layer grounds every claim." |
-| 0:15–0:27 | `/demo/?sample=1`, hover the boxes | "YOLO11s finds seven boxes — two workers, a helmet, and the negative PPE classes it was trained on. Missing gear is decided relationally: does a helmet box actually overlap this person's head?" |
-| 0:27–0:40 | Scroll the report cards | "Three reports. The worker on the ladder without a helmet is high severity. Both vest violations are medium. Each one cites the clause it rests on: HCS-2.2 and HCS-2.3." |
-| 0:40–0:50 | Expand "Why this severity", point at `grounded` | "Citations are verified in code, not by prompt. The clause id must be in the retrieved set and the quote must appear verbatim. If either check fails, the citation is stripped and the report goes to human review." |
-| 0:50–0:57 | Terminal: `uv run pytest -q`, then `uv run python evals/run_evals.py` | "Eighty-seven tests. Retrieval recall@1 0.86 with the reranker, grounding 1.00, zero severity-floor violations." |
-| 0:57–1:00 | Back to the demo | "Next is tracking, so one worker missing a helmet is one event, not one per frame." |
+| 0:15–0:25 | `/app/?sample=1`, hover the boxes | "YOLO11s finds seven boxes — two workers, a helmet, and the negative PPE classes it was trained on. Missing gear is decided relationally: does a helmet box actually overlap this person's head? The frame queue accepts more frames without blocking the page." |
+| 0:25–0:37 | Scroll the report cards | "Three reports. The worker on the ladder without a helmet is high severity. Both vest violations are medium. Each one cites the clause it rests on: HCS-2.2 and HCS-2.3." |
+| 0:37–0:47 | Click "Open in incident log", show filters and stats, then open a report | "Every report is persisted with its evidence. The log filters by severity, hazard, or review state, and a reviewer can approve, reject, or escalate with a note. Only escalations stay in the queue." |
+| 0:47–0:54 | Policy library: search, scores, ingest form | "The same retrieval layer is inspectable directly: BM25 and vector scores, the clause text, and the corpus. New policies can be ingested without a redeploy." |
+| 0:54–1:00 | Back to Analyze, then terminal `uv run pytest -q` | "Eighty-nine tests, with retrieval recall@1 0.86 with the reranker, grounding 1.00, and zero severity-floor violations. Next is tracking, so one worker missing a helmet is one event, not one per frame." |
 
 ## Numbers to keep straight
 
@@ -45,7 +47,7 @@ keys or personal data. The default responder is offline and labelled
 | Person AP50 | 0.839 | same |
 | Retrieval recall@1 | 0.86 | `evals/` with the lexical reranker |
 | Grounding rate | 1.00 | `evals/` |
-| Tests | 87 | `uv run pytest -q` |
+| Tests | 89 | `uv run pytest -q` |
 
 ## Do not say
 

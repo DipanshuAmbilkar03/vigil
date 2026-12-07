@@ -27,6 +27,7 @@ from fastapi import (
     status,
 )
 
+from vigil import __version__
 from vigil.api.deps import Services
 from vigil.schemas import (
     FrameObservations,
@@ -82,10 +83,14 @@ def health(request: Request) -> dict[str, object]:
     return {
         "status": "ok",
         "env": svc.settings.env,
+        "version": __version__,
         "llm_backend": svc.settings.llm_backend,
+        "llm_model": svc.agent.deps.llm.model,
         "embedding_backend": svc.settings.embedding_backend,
+        "embedding_model": svc.settings.embedding_model,
         "vector_backend": svc.store.backend,
         "chunks": len(svc.store),
+        "detector_model": Path(svc.settings.yolo_model).name,
         "langgraph": LANGGRAPH_AVAILABLE,
         "vision": yolo_available(),
     }

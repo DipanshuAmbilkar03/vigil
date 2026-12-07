@@ -26,6 +26,9 @@ def test_health_reports_backends(client: TestClient) -> None:
     assert body["vector_backend"] == "memory"
     assert body["chunks"] > 20
     assert body["llm_backend"] == "fake"
+    assert body["llm_model"] == "fake-policy-responder"
+    assert body["detector_model"]
+    assert body["version"]
 
 
 def test_search_returns_clauses(client: TestClient) -> None:
@@ -78,6 +81,35 @@ def test_report_detail_and_review_flow(client: TestClient) -> None:
 
     detail = client.get(f"/reports/{event_id}").json()
     assert detail["reviews"][0]["reviewer"] == "hse.manager"
+
+
+def test_review_decisions_update_the_review_queue(client: TestClient) -> None:
+    payload = json.loads(SAMPLE.read_text(encoding="utf-8"))
+    reports = client.post("/analyze", json=payload).json()
+    svc = client.app.state.services
+
+    # Force two reports into the queue so the transition is observable.
+    for report in reports[:2]:
+        stored = svc.repo.get_report(report["event_id"])
+        assert stored is not None
+        svc.repo.save_report(stored.model_copy(update={"needs_human_review": True}))
+    assert client.get("/stats").json()["needs_review"] == 2
+
+    approved, escalated = reports[0]["event_id"], reports[1]["event_id"]
+    response = client.post(
+        f"/reports/{approved}/review",
+        params={"decision": "approved", "reviewer": "hse.manager"},
+    )
+    assert response.status_code == 200
+    assert client.get("/stats").json()["needs_review"] == 1
+    assert client.get(f"/reports/{approved}").json()["report"]["needs_human_review"] is False
+
+    client.post(
+        f"/reports/{escalated}/review",
+        params={"decision": "escalated", "reviewer": "hse.manager"},
+    )
+    assert client.get("/stats").json()["needs_review"] == 1
+    assert client.get(f"/reports/{escalated}").json()["report"]["needs_human_review"] is True
 
 
 def test_review_unknown_report_is_404(client: TestClient) -> None:

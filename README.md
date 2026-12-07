@@ -85,7 +85,7 @@ uv run vigil ingest data/policies --replace
 
 ---
 
-## Demo
+## Console
 
 ```bash
 uv sync --extra dev --extra vision
@@ -94,22 +94,41 @@ export VIGIL_YOLO_LABEL_MAP=models/label_map.json
 uv run vigil serve
 ```
 
-Open **<http://localhost:8000/demo>**, drop a site photo, or click **Try the
-sample frame**. The page overlays every detection on the image and renders the
-cited reports beside it. It is a static page served by FastAPI itself — no second
-process, no JS build, no framework.
+Open **<http://localhost:8000/app/>**. The console is a static page served by
+FastAPI itself — no second process, no JS build, no framework — with three views.
+No image handy? Click **Load sample**, or open
+**<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
 
-![Vigil demo: PPE detections overlaid on a site frame, with three cited incident reports beside it](docs/demo.png)
+- **Analyze.** Drop one or more frames, watch the queue, and inspect detections
+  overlaid on the image. Reports show severity, required actions, the verbatim
+  policy quote, and whether the grounding check passed. Sessions export to
+  Markdown.
+- **Incident log.** Search and filter the persisted audit trail by severity,
+  hazard, or review state; open a report and record `approved`, `rejected`, or
+  `escalated` with a reviewer name and note. Approved and rejected reports leave
+  the review queue; escalations stay open. The log exports to JSON or Markdown.
+- **Policy library.** Search the hybrid retrieval layer directly, inspect the
+  BM25/vector scores, and ingest new `.md`, `.txt`, or `.pdf` policies. New
+  clauses become citable immediately.
 
-That is the whole loop in one screen: pixels → boxes → relational rules →
-retrieval → severity floor → verified citations.
+![Vigil console: a site frame with PPE detections overlaid, next to three cited incident reports with severity and grounding state](docs/demo.png)
+
+That is the whole loop in one console: pixels → boxes → relational rules →
+retrieval → severity floor → verified citations → human review.
+
+The runtime status pill in the header reports the active reasoning, embedding,
+vector, and detector backends. The default is the offline deterministic responder
+— no external model request is made. Set `VIGIL_LLM_BACKEND` plus the relevant
+API key to move reasoning to OpenAI or Anthropic.
 
 A 60-second recording plan, with the exact numbers to quote, is in
 [`docs/demo-script.md`](docs/demo-script.md).
 
 If the server sets `VIGIL_API_KEY`, open **API key** in the page header and
-paste the token. It is kept in `sessionStorage` for that tab only; the local demo
-needs no key.
+paste the token. It is kept in `sessionStorage` for that tab only; the local
+console needs no key.
+
+> Legacy `/demo` URLs redirect (308) to `/app`, preserving the query string.
 
 ---
 
@@ -153,7 +172,7 @@ src/vigil/
 ├── rag/        clause-aware chunking, BM25, pgvector/memory stores, RRF, rerank
 ├── llm/        provider interface, OpenAI, Anthropic, offline policy responder
 ├── agent/      prompts, node functions, LangGraph assembly, pipeline runner
-├── api/        FastAPI routes, composition root, demo page (static/)
+├── api/        FastAPI routes, composition root, operations console (static/)
 └── db.py       events, reports, reviews (SQLAlchemy 2.0)
 
 training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
@@ -168,9 +187,9 @@ training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
 | `POST /analyze` | Analyse a recorded frame observation (no GPU needed) |
 | `POST /analyze/image` | Detector in the loop (requires the `vision` extra) |
 | `GET /reports` | List reports, filter with `?needs_review=true` |
-| `POST /reports/{id}/review` | Record a human decision |
+| `POST /reports/{id}/review` | Record `approved`, `rejected`, or `escalated`; escalate keeps the queue open |
 | `GET /stats` | Grounding rate, severity mix, review backlog |
-| `GET /health` | Backends, capabilities, chunk count |
+| `GET /health` | Backends, model names, version, capabilities, chunk count |
 | `GET /ready` | 503 unless the database and vector store answer |
 
 Write endpoints (`/ingest`, `/analyze*`, `/review`) require

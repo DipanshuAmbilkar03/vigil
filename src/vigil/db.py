@@ -149,6 +149,13 @@ class Repository:
             session.add(
                 ReviewRow(event_id=event_id, decision=decision, reviewer=reviewer, note=note)
             )
+            row = session.scalar(select(ReportRow).where(ReportRow.event_id == event_id))
+            if row is not None:
+                # A review resolves the queue unless it was escalated further.
+                row.needs_human_review = decision == "escalated"
+                payload = dict(row.payload)
+                payload["needs_human_review"] = row.needs_human_review
+                row.payload = payload
 
     # -- reads --------------------------------------------------------------
     def get_report(self, event_id: str) -> IncidentReport | None:

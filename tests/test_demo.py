@@ -14,8 +14,8 @@ def client(settings: Settings) -> TestClient:
         yield test_client
 
 
-def test_demo_page_is_served(client: TestClient) -> None:
-    response = client.get("/demo/")
+def test_app_page_is_served(client: TestClient) -> None:
+    response = client.get("/app/")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "Vigil" in response.text
@@ -24,26 +24,38 @@ def test_demo_page_is_served(client: TestClient) -> None:
     assert 'id="replace"' in response.text
 
 
-def test_root_redirects_to_demo(client: TestClient) -> None:
+def test_root_redirects_to_app(client: TestClient) -> None:
     response = client.get("/", follow_redirects=False)
-    assert response.status_code in {302, 307}
-    assert response.headers["location"] == "/demo/"
+    assert response.status_code in {302, 307, 308}
+    assert response.headers["location"] == "/app/"
 
 
-def test_demo_assets_are_available(client: TestClient) -> None:
+def test_legacy_demo_urls_redirect_to_app(client: TestClient) -> None:
+    page = client.get("/demo/", follow_redirects=False)
+    assert page.status_code == 308
+    assert page.headers["location"] == "/app/"
+
+    sample = client.get("/demo/?sample=1", follow_redirects=False)
+    assert sample.headers["location"] == "/app/?sample=1"
+
+    asset = client.get("/demo/app.js", follow_redirects=False)
+    assert asset.headers["location"] == "/app/app.js"
+
+
+def test_app_assets_are_available(client: TestClient) -> None:
     for path in (
-        "/demo/styles.css",
-        "/demo/app.js",
-        "/demo/favicon.svg",
-        "/demo/site-two-workers.jpg",
+        "/app/styles.css",
+        "/app/app.js",
+        "/app/favicon.svg",
+        "/app/site-two-workers.jpg",
     ):
         assert client.get(path).status_code == 200, path
 
 
-def test_demo_can_send_a_bearer_token(client: TestClient) -> None:
+def test_app_can_send_a_bearer_token(client: TestClient) -> None:
     """The page must be usable against a key-protected deployment."""
-    page = client.get("/demo/").text
+    page = client.get("/app/").text
     assert 'id="api-key"' in page
-    script = client.get("/demo/app.js").text
+    script = client.get("/app/app.js").text
     assert "Authorization" in script
     assert "sessionStorage" in script

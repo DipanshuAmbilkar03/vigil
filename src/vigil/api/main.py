@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -53,11 +53,26 @@ def create_app(
         allow_headers=["*"],
     )
     app.include_router(router)
-    app.mount("/demo", StaticFiles(directory=STATIC_DIR, html=True), name="demo")
+    app.mount("/app", StaticFiles(directory=STATIC_DIR, html=True), name="app")
+
+    @app.get("/demo", include_in_schema=False)
+    @app.get("/demo/", include_in_schema=False)
+    def legacy_demo(request: Request) -> RedirectResponse:
+        target = "/app/"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(target, status_code=308)
+
+    @app.get("/demo/{path:path}", include_in_schema=False)
+    def legacy_demo_path(path: str, request: Request) -> RedirectResponse:
+        target = f"/app/{path}"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(target, status_code=308)
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
-        return RedirectResponse("/demo/")
+        return RedirectResponse("/app/")
 
     return app
 
