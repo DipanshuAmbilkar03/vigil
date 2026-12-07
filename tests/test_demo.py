@@ -20,6 +20,8 @@ def test_demo_page_is_served(client: TestClient) -> None:
     assert response.headers["content-type"].startswith("text/html")
     assert "Vigil" in response.text
     assert "Incident reports" in response.text
+    assert 'id="upload"' in response.text
+    assert 'id="replace"' in response.text
 
 
 def test_root_redirects_to_demo(client: TestClient) -> None:
@@ -32,6 +34,7 @@ def test_demo_assets_are_available(client: TestClient) -> None:
     for path in (
         "/demo/styles.css",
         "/demo/app.js",
+        "/demo/favicon.svg",
         "/demo/site-two-workers.jpg",
     ):
         assert client.get(path).status_code == 200, path

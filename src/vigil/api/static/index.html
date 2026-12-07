@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Vigil — safety compliance copilot</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -37,12 +38,14 @@
           <span id="frame-meta" class="muted"></span>
         </div>
 
-        <div id="drop" class="drop" tabindex="0" role="button"
-             aria-label="Choose a site photo or drop one here">
-          <input id="file" type="file" accept="image/*" hidden />
+        <input id="file" type="file" accept="image/*" hidden />
+        <div id="drop" class="drop">
           <p class="drop-title">Drop a site photo</p>
-          <p class="muted">or click to choose · JPEG or PNG</p>
-          <button id="sample" class="ghost" type="button">Try the sample frame</button>
+          <p class="muted">or choose a file · JPEG, PNG, or WebP</p>
+          <div class="drop-actions">
+            <button id="upload" class="primary" type="button">Upload a frame</button>
+            <button id="sample" class="ghost" type="button">Try the sample frame</button>
+          </div>
         </div>
 
         <figure id="preview-wrap" hidden>
@@ -52,7 +55,10 @@
           </div>
           <figcaption>
             <span id="detections" class="muted"></span>
-            <button id="reset" class="ghost small" type="button">Choose another frame</button>
+            <button id="replace" class="ghost small" type="button"
+                    title="You can also drop a new image onto the frame">
+              Upload another frame
+            </button>
           </figcaption>
         </figure>
 

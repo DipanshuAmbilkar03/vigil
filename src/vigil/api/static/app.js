@@ -1,9 +1,10 @@
 const $ = (id) => document.getElementById(id);
 
 const drop = $("drop");
+const uploadBtn = $("upload");
 const fileInput = $("file");
 const sampleBtn = $("sample");
-const resetBtn = $("reset");
+const replaceBtn = $("replace");
 const preview = $("preview");
 const overlay = $("overlay");
 const previewWrap = $("preview-wrap");
@@ -258,7 +259,7 @@ function renderReports(body, elapsedMs) {
 async function analyze(file) {
   if (!file) return;
   if (!file.type.startsWith("image/")) {
-    setStatus("Choose an image file (JPEG or PNG).", true);
+    setStatus("Choose an image file (JPEG, PNG, or WebP).", true);
     return;
   }
 
@@ -315,12 +316,15 @@ function choose(file) {
   if (file) analyze(file);
 }
 
-drop.addEventListener("click", () => fileInput.click());
-drop.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    fileInput.click();
-  }
+function openPicker() {
+  fileInput.click();
+}
+
+uploadBtn.addEventListener("click", openPicker);
+replaceBtn.addEventListener("click", openPicker);
+drop.addEventListener("click", (event) => {
+  if (event.target.closest("button")) return;
+  openPicker();
 });
 
 fileInput.addEventListener("change", () => {
@@ -329,19 +333,34 @@ fileInput.addEventListener("change", () => {
   choose(file);
 });
 
-for (const name of ["dragenter", "dragover"]) {
-  drop.addEventListener(name, (event) => {
+// Drop a file onto either the empty state or the frame currently being shown.
+function wireDropTarget(element) {
+  let depth = 0;
+
+  element.addEventListener("dragenter", (event) => {
     event.preventDefault();
-    drop.classList.add("over");
+    depth += 1;
+    element.classList.add("over");
+  });
+  element.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  });
+  element.addEventListener("dragleave", () => {
+    depth = Math.max(0, depth - 1);
+    if (!depth) element.classList.remove("over");
+  });
+  element.addEventListener("drop", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    depth = 0;
+    element.classList.remove("over");
+    choose(event.dataTransfer?.files?.[0]);
   });
 }
-for (const name of ["dragleave", "drop"]) {
-  drop.addEventListener(name, (event) => {
-    event.preventDefault();
-    drop.classList.remove("over");
-  });
-}
-drop.addEventListener("drop", (event) => choose(event.dataTransfer?.files?.[0]));
+
+wireDropTarget(drop);
+wireDropTarget(previewWrap);
 
 document.addEventListener("dragover", (event) => event.preventDefault());
 document.addEventListener("drop", (event) => event.preventDefault());
@@ -357,22 +376,6 @@ sampleBtn.addEventListener("click", async (event) => {
   } catch (error) {
     setStatus(error.message || "Could not load the sample frame.", true);
   }
-});
-
-resetBtn.addEventListener("click", () => {
-  requestToken += 1;
-  lastDetections = [];
-  if (objectUrl) URL.revokeObjectURL(objectUrl);
-  objectUrl = null;
-  preview.removeAttribute("src");
-  previewWrap.hidden = true;
-  drop.hidden = false;
-  overlay.getContext("2d").clearRect(0, 0, overlay.width, overlay.height);
-  reportsEl.replaceChildren(empty("Upload a frame to generate cited reports."));
-  summaryEl.textContent = "";
-  frameMeta.textContent = "";
-  detectionsEl.textContent = "";
-  setStatus("");
 });
 
 new ResizeObserver(() => drawBoxes()).observe(preview);
