@@ -41,6 +41,79 @@ Vigil separates three jobs so each one can be verified independently:
 A report is only marked `grounded: true` when every citation resolves to a
 retrieved clause **and** its quote appears verbatim in that clause.
 
+## System design
+
+Vigil is a stateless FastAPI service around three domain services: perception,
+grounded reasoning, and deterministic policy enforcement. The local and
+production profiles differ only in their adapters.
+
+```mermaid
+flowchart TB
+    subgraph Clients["Clients"]
+        UI["Safety console<br/>Frame check · Incidents · Policy library · System"]
+        EDGE["Edge box / API client<br/>recorded observations"]
+        CLI["CLI + eval suite"]
+    end
+
+    subgraph App["Application boundary — FastAPI"]
+        API["REST API<br/>auth · validation · upload limits"]
+        STATIC["Static console<br/>/app"]
+        PROBES["/health · /ready · /stats"]
+    end
+
+    subgraph Domain["Domain services"]
+        PER["Perception<br/>YOLO11s · OpenCV · geometry rules"]
+        AGENT["LangGraph agent<br/>retrieve → assess → verify → finalize"]
+        GUARD["Guardrails<br/>citation verifier · severity floor · review routing"]
+        RET["Hybrid retriever<br/>BM25 + dense → RRF → rerank"]
+    end
+
+    subgraph Adapters["Adapters"]
+        LLM["LLM<br/>offline fake · OpenAI · Anthropic"]
+        EMB["Embeddings<br/>hash · OpenAI"]
+        VEC["Vector store<br/>JSON · pgvector"]
+        REPO["Repository<br/>SQLAlchemy"]
+    end
+
+    subgraph State["State & artifacts"]
+        DB[("SQLite / PostgreSQL<br/>events · reports · reviews")]
+        IDX[("Policy index<br/>chunks + embeddings")]
+        POL["Policy corpus<br/>MD · TXT · PDF"]
+        ING["Ingestion<br/>parse · chunk · embed"]
+        W["YOLO11s weights<br/>+ label map"]
+    end
+
+    UI --> STATIC
+    UI --> API
+    EDGE --> API
+    CLI --> API
+    API --> PER
+    API --> AGENT
+    API --> REPO
+    API --> PROBES
+
+    PER -->|SafetyEvent| AGENT
+    AGENT -->|query| RET
+    RET -->|top-k clauses| AGENT
+    RET --> EMB
+    RET --> VEC
+    AGENT -->|prompt| LLM
+    LLM -->|JSON assessment| AGENT
+    AGENT --> GUARD
+    GUARD --> REPO
+    REPO --> DB
+    VEC --> IDX
+    POL --> ING
+    ING --> IDX
+    W --> PER
+    PROBES -.-> DB
+    PROBES -.-> IDX
+```
+
+The important boundary is between generation and verification: the model
+receives only retrieved clauses, and `verify_grounding()` decides whether the
+returned citation IDs and quotes survive.
+
 ---
 
 ## Quickstart (no API key, no GPU)
