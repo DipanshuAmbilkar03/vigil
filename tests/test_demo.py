@@ -19,10 +19,12 @@ def test_app_page_is_served(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "Vigil" in response.text
-    assert "Check a site photo" in response.text
+    assert "Add a site photo" in response.text
     assert "Where your data lives" in response.text
     assert 'id="upload"' in response.text
     assert 'id="replace"' in response.text
+    assert 'id="command-trigger"' in response.text
+    assert 'id="theme-toggle"' in response.text
 
 
 def test_root_redirects_to_app(client: TestClient) -> None:

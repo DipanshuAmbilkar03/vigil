@@ -192,6 +192,16 @@ function statusRow(label, value, className = "") {
   return row;
 }
 
+function modeLabelText(health) {
+  const offline = (health.llm_backend || "unknown") === "fake";
+  if (offline) {
+    return window.matchMedia("(max-width: 600px)").matches ? "Offline" : "Offline responder";
+  }
+  const backend = health.llm_backend || "unknown";
+  const model = health.llm_model || "";
+  return window.matchMedia("(max-width: 600px)").matches ? backend : `${backend} · ${model}`;
+}
+
 function renderHealth(health) {
   const backend = health.llm_backend || "unknown";
   const offline = backend === "fake";
@@ -201,7 +211,7 @@ function renderHealth(health) {
 
   modePill.classList.toggle("hosted", !offline);
   modePill.classList.remove("error");
-  modeLabel.textContent = offline ? "Offline responder" : `${backend} · ${model}`;
+  modeLabel.textContent = modeLabelText(health);
   modePill.title = offline
     ? "Deterministic policy responder — no external LLM calls"
     : `Hosted model: ${backend} · ${model}`;
@@ -220,6 +230,24 @@ function renderHealth(health) {
   $("help-vector").textContent = vectorLabel;
   $("help-vector-path").textContent = health.vector_location || "data/vector_store.json";
   $("help-policies").textContent = health.policies_location || "data/policies";
+
+  // Sidebar runtime summary.
+  $("sidebar-mode").textContent = offline ? "Offline" : backend;
+  $("sidebar-dot").classList.toggle("hosted", !offline);
+  $("sidebar-dot").classList.remove("error");
+  $("sidebar-db").textContent = databaseBackend === "sqlite" ? "SQLite" : "Postgres";
+  $("sidebar-vector").textContent = health.vector_backend === "pgvector" ? "pgvector" : "JSON index";
+
+  // Bottom status bar.
+  $("status-api").classList.remove("is-error");
+  $("status-db").textContent = databaseBackend === "sqlite" ? "SQLite" : "PostgreSQL";
+  $("status-vector").textContent = health.vector_backend === "pgvector" ? "pgvector" : "JSON index";
+  $("status-detector").textContent = health.vision
+    ? health.detector_model || "Detector ready"
+    : "No detector";
+  $("status-detector").title = health.vision ? "Local detector ready" : "Vision extras are not installed";
+  $("status-mode").textContent = offline ? "Offline" : "Hosted LLM";
+  $("status-version").textContent = health.version ? `v${health.version}` : "Vigil";
 
   const statusBody = $("status-body");
   clear(statusBody);
@@ -281,6 +309,10 @@ async function loadHealth() {
     modePill.classList.add("error");
     $("mode-label").textContent = "API unavailable";
     $("policy-chunks").textContent = "—";
+    $("status-api").classList.add("is-error");
+    $("status-mode").textContent = "Unavailable";
+    $("sidebar-mode").textContent = "Unavailable";
+    $("sidebar-dot").classList.add("error");
     for (const id of ["help-db", "help-db-path", "help-vector", "help-vector-path", "help-policies"]) {
       $(id).textContent = "unavailable";
     }
@@ -310,6 +342,8 @@ function renderStats() {
       statCard("Review queue", "—", "Human decisions"),
       statCard("High / critical", "—", "Severity mix"),
     );
+    const status = $("status-reports");
+    if (status) status.textContent = "— reports";
     return;
   }
 
@@ -334,6 +368,11 @@ function renderStats() {
     badge.textContent = String(pending);
     badge.hidden = pending === 0;
   }
+
+  const reportsStatus = $("status-reports");
+  if (reportsStatus) {
+    reportsStatus.textContent = `${stats.reports ?? 0} reports`;
+  }
 }
 
 async function loadStats() {
@@ -350,18 +389,18 @@ async function loadStats() {
 /* Navigation                                                                  */
 /* -------------------------------------------------------------------------- */
 
-const VIEWS = ["analyze", "reports", "policies", "help"];
+const VIEWS = ["analyze", "reports", "policies", "system"];
 const VIEW_TITLES = {
-  analyze: "Vigil — Safety operations",
+  analyze: "Vigil — Frame check",
   reports: "Vigil — Incidents",
   policies: "Vigil — Policy library",
-  help: "Vigil — How it works",
+  system: "Vigil — System",
 };
 const VIEW_LABELS = {
-  analyze: "Analyze a photo",
+  analyze: "Frame check",
   reports: "Incidents",
   policies: "Policy library",
-  help: "How it works",
+  system: "System",
 };
 
 function readView() {
@@ -1531,6 +1570,227 @@ function exportLog(format) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Theme                                                                      */
+/* -------------------------------------------------------------------------- */
+
+function currentTheme() {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+function syncThemeButton() {
+  const button = $("theme-toggle");
+  const icon = $("theme-icon");
+  if (!button) return;
+  const dark = currentTheme() === "dark";
+  if (icon) icon.setAttribute("href", dark ? "#i-sun" : "#i-moon");
+  button.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+  button.title = dark ? "Switch to light mode" : "Switch to dark mode";
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+  try {
+    localStorage.setItem("vigil-theme", currentTheme());
+  } catch {
+    /* Theme persistence is optional. */
+  }
+  syncThemeButton();
+}
+
+function toggleTheme() {
+  setTheme(currentTheme() === "dark" ? "light" : "dark");
+}
+
+/* -------------------------------------------------------------------------- */
+/* Command menu                                                               */
+/* -------------------------------------------------------------------------- */
+
+const COMMAND_ITEMS = [
+  {
+    label: "Frame check",
+    hint: "Run a photo through the safety check",
+    icon: "#i-camera",
+    run: () => navigate("analyze"),
+  },
+  {
+    label: "Incidents",
+    hint: "Search the audit trail and review reports",
+    icon: "#i-clipboard-list",
+    run: () => navigate("reports"),
+  },
+  {
+    label: "Policy library",
+    hint: "Search the grounding corpus",
+    icon: "#i-book",
+    run: () => navigate("policies"),
+  },
+  {
+    label: "System",
+    hint: "Runtime, storage, and scope",
+    icon: "#i-settings",
+    run: () => navigate("system"),
+  },
+  {
+    label: "Analyze the sample photo",
+    hint: "Action — runs the bundled site frame",
+    icon: "#i-photo",
+    run: () => {
+      navigate("analyze");
+      loadSample();
+    },
+  },
+  {
+    label: "Refresh incidents",
+    hint: "Action — reload the audit trail",
+    icon: "#i-refresh",
+    run: () => {
+      navigate("reports");
+      loadReports();
+    },
+  },
+  {
+    label: "Toggle appearance",
+    hint: "Switch between light and dark",
+    icon: "#i-moon",
+    run: toggleTheme,
+  },
+  {
+    label: "Runtime details",
+    hint: "Backends, storage, and version",
+    icon: "#i-activity",
+    run: openStatus,
+  },
+  {
+    label: "Open API documentation",
+    hint: "Opens /docs in this tab",
+    icon: "#i-external",
+    run: () => window.location.assign("/docs"),
+  },
+];
+
+const commandState = { items: COMMAND_ITEMS, active: 0 };
+
+function commandMatches(query) {
+  const value = query.trim().toLowerCase();
+  if (!value) return COMMAND_ITEMS;
+  return COMMAND_ITEMS.filter((item) =>
+    `${item.label} ${item.hint}`.toLowerCase().includes(value),
+  );
+}
+
+function renderCommandMenu() {
+  const list = $("command-list");
+  if (!list) return;
+  list.replaceChildren();
+  const items = commandState.items;
+  if (!items.length) {
+    list.append(el("p", "command-empty", "No commands match that search."));
+    return;
+  }
+  commandState.active = Math.min(commandState.active, items.length - 1);
+  items.forEach((item, index) => {
+    const button = el("button", "command-item");
+    button.type = "button";
+    button.id = `command-item-${index}`;
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(index === commandState.active));
+    const icon = el("span", "command-icon");
+    icon.innerHTML = `<svg class="icon"><use href="${item.icon}"></use></svg>`;
+    const copy = el("span", "command-copy");
+    copy.append(el("strong", null, item.label), el("span", null, item.hint));
+    button.append(icon, copy);
+    button.classList.toggle("active", index === commandState.active);
+    button.addEventListener("mouseenter", () => {
+      commandState.active = index;
+      updateCommandActive();
+    });
+    button.addEventListener("click", () => runCommand(index));
+    list.append(button);
+  });
+  updateCommandActive();
+}
+
+function updateCommandActive() {
+  const list = $("command-list");
+  if (!list) return;
+  for (const item of $$(".command-item", list)) {
+    const active = Number(item.id.replace("command-item-", "")) === commandState.active;
+    item.classList.toggle("active", active);
+    item.setAttribute("aria-selected", String(active));
+  }
+  $("command-input")?.setAttribute("aria-activedescendant", `command-item-${commandState.active}`);
+}
+
+function openCommandMenu() {
+  const dialog = $("command-dialog");
+  if (!dialog || dialog.open) return;
+  const input = $("command-input");
+  if (input) input.value = "";
+  commandState.items = COMMAND_ITEMS;
+  commandState.active = 0;
+  renderCommandMenu();
+  dialog.showModal();
+  input?.focus();
+}
+
+function closeCommandMenu() {
+  const dialog = $("command-dialog");
+  if (dialog?.open) dialog.close();
+}
+
+function runCommand(index) {
+  const item = commandState.items[index];
+  if (!item) return;
+  closeCommandMenu();
+  item.run();
+}
+
+function wireCommandMenu() {
+  const trigger = $("command-trigger");
+  const input = $("command-input");
+  const dialog = $("command-dialog");
+  trigger?.addEventListener("click", openCommandMenu);
+  $("command-mobile")?.addEventListener("click", openCommandMenu);
+  input?.addEventListener("input", () => {
+    commandState.items = commandMatches(input.value);
+    commandState.active = 0;
+    renderCommandMenu();
+  });
+  input?.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      commandState.active = (commandState.active + 1) % Math.max(commandState.items.length, 1);
+      updateCommandActive();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      commandState.active =
+        (commandState.active - 1 + Math.max(commandState.items.length, 1)) %
+        Math.max(commandState.items.length, 1);
+      updateCommandActive();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      runCommand(commandState.active);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeCommandMenu();
+    }
+  });
+  dialog?.addEventListener("click", (event) => {
+    if (event.target === dialog) closeCommandMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    const key = event.key.toLowerCase();
+    if ((event.metaKey || event.ctrlKey) && key === "k") {
+      event.preventDefault();
+      if (dialog?.open) closeCommandMenu();
+      else openCommandMenu();
+    }
+  });
+  const shortcut = $("command-kbd");
+  if (shortcut) shortcut.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+}
+
+/* -------------------------------------------------------------------------- */
 /* Event wiring                                                               */
 /* -------------------------------------------------------------------------- */
 
@@ -1712,6 +1972,12 @@ function init() {
   wireReports();
   wirePolicies();
   wireDialogs();
+  wireCommandMenu();
+  $("theme-toggle")?.addEventListener("click", toggleTheme);
+  syncThemeButton();
+  window.addEventListener("resize", () => {
+    if (state.health) $("mode-label").textContent = modeLabelText(state.health);
+  });
 
   loadHealth();
   loadStats();

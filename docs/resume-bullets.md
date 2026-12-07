@@ -31,12 +31,13 @@ claim cites a verified policy clause.
   the container. Both SQLite/memory and Postgres/pgvector profiles run in CI;
   **89 tests**, clean `ruff`/`mypy`.
 - Built a responsive four-view safety-operations console served by FastAPI
-  itself — guided frame check, searchable incident log with persisted human
-  review, policy library with hybrid-search inspection and ingestion, and a
-  live storage explainer. Tabler components are vendored so the page needs no
-  CDN or JS build. The whole stack runs offline with a deterministic responder
-  and hash embeddings, and switches to OpenAI/Anthropic + pgvector through
-  environment variables.
+  itself — a persistent sidebar, command menu (**Ctrl/Cmd K**), light/dark
+  theme, and runtime status bar around a guided frame check, searchable incident
+  log with persisted human review, policy library with hybrid-search inspection
+  and ingestion, and a live System view. Tabler components are vendored so the
+  page needs no CDN or JS build. The whole stack runs offline with a
+  deterministic responder and hash embeddings, and switches to
+  OpenAI/Anthropic + pgvector through environment variables.
 
 ## Tech keywords
 

@@ -97,26 +97,28 @@ uv run vigil serve
 Open **<http://localhost:8000/app/>**. The console is a static page served by
 FastAPI itself — no second process and no JS build. It uses a vendored copy of
 [Tabler](https://github.com/tabler/tabler) (MIT) for its base components, so the
-page works offline. It has four views: a guided three-step check, the incident
-log, the policy library, and a storage/privacy explainer.
+page works offline. The workspace has a persistent sidebar, a command menu
+(**Ctrl/Cmd K**), a light/dark theme, a runtime status bar, and four views: a
+guided three-step check, the incident log, the policy library, and a
+storage/privacy explainer.
 
 No image handy? Click **Try a sample photo**, or open
 **<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
 
-- **Analyze.** Drop one or more frames, watch the queue, and inspect detections
-  overlaid on the image. Reports show severity, required actions, the verbatim
-  policy quote, and whether the grounding check passed. Sessions export to
-  Markdown.
-- **Incident log.** Search and filter the persisted audit trail by severity,
+- **Frame check.** Drop one or more frames, watch the queue, and inspect
+  detections overlaid on the image. Reports show severity, required actions, the
+  verbatim policy quote, and whether the grounding check passed. Sessions export
+  to Markdown. The frame stays pinned beside the findings on desktop.
+- **Incidents.** Search and filter the persisted audit trail by severity,
   hazard, or review state; open a report and record `approved`, `rejected`, or
   `escalated` with a reviewer name and note. Approved and rejected reports leave
   the review queue; escalations stay open. The log exports to JSON or Markdown.
 - **Policy library.** Search the hybrid retrieval layer directly, inspect the
   BM25/vector scores, and ingest new `.md`, `.txt`, or `.pdf` policies. New
   clauses become citable immediately.
-- **How it works.** The same page explains the pipeline and shows the live
-  storage paths read from `/health`, so nobody has to guess where a report or an
-  index lives.
+- **System.** The same page explains the pipeline and shows the live storage
+  paths read from `/health`, so nobody has to guess where a report or an index
+  lives.
 
 ![Vigil console: a site frame with PPE detections overlaid, next to three cited incident reports with severity and grounding state](docs/demo.png)
 
@@ -143,7 +145,7 @@ The SQLite database has three tables: `events` (the structured observation),
 counts from those tables; `/reports` and `/reports/{id}` read the audit trail.
 The policy index is rebuilt by `vigil ingest`, or on container boot when the
 store is empty. `GET /health` returns `database_location`, `vector_location`, and
-`policies_location`, which is what the **How it works** page displays.
+`policies_location`, which is what the **System** page displays.
 
 Inspect the local database directly:
 

@@ -3,12 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Vigil — Safety operations</title>
+    <title>Vigil — Frame check</title>
     <meta
       name="description"
       content="Check a site photo for safety hazards, see the policy behind each finding, and keep a reviewable incident record."
     />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script>
+      (() => {
+        try {
+          const stored = localStorage.getItem("vigil-theme");
+          const system = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          document.documentElement.dataset.theme = stored === "light" || stored === "dark" ? stored : system;
+        } catch {
+          document.documentElement.dataset.theme = "light";
+        }
+      })();
+    </script>
     <link rel="stylesheet" href="vendor/tabler/tabler.min.css" />
     <link rel="stylesheet" href="styles.css" />
   </head>
@@ -121,6 +132,28 @@
         <path d="M11 12l9 0" />
         <path d="M11 18l9 0" />
       </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M12 5l0 14" />
+        <path d="M5 12l14 0" />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <path d="M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" />
+        <path d="M3 12h1m8 -9v1m8 8h1m-9 8v1m-6.4 -15.4l.7 .7m12.1 -.7l-.7 .7m0 11.4l.7 .7m-12.1 -.7l-.7 .7" />
+      </symbol>
+      <symbol id="i-command" viewBox="0 0 24 24">
+        <path d="M7 9a2 2 0 1 1 2 -2v10a2 2 0 1 1 -2 -2h10a2 2 0 1 1 -2 2v-10a2 2 0 1 1 2 2h-10" />
+      </symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24">
+        <path d="M3 12h4l3 8l4 -16l3 8h4" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6z" />
+        <path d="M11 16a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
+        <path d="M8 11v-4a4 4 0 1 1 8 0v4" />
+      </symbol>
     </svg>
 
     <a class="skip-link" href="#main-content">Skip to content</a>
@@ -144,7 +177,7 @@
           <p class="nav-label">Workspace</p>
           <a class="nav-item active" href="#analyze" data-view="analyze">
             <svg class="icon"><use href="#i-camera"></use></svg>
-            <span>Analyze a photo</span>
+            <span>Frame check</span>
           </a>
           <a class="nav-item" href="#reports" data-view="reports">
             <svg class="icon"><use href="#i-clipboard-list"></use></svg>
@@ -156,19 +189,27 @@
             <span>Policy library</span>
           </a>
 
-          <p class="nav-label nav-label-spaced">About</p>
-          <a class="nav-item" href="#help" data-view="help">
-            <svg class="icon"><use href="#i-help"></use></svg>
-            <span>How it works</span>
+          <p class="nav-label nav-label-spaced">Settings</p>
+          <a class="nav-item" href="#system" data-view="system">
+            <svg class="icon"><use href="#i-settings"></use></svg>
+            <span>System</span>
           </a>
         </nav>
 
         <div class="sidebar-foot">
-          <div class="sidebar-note">
-            <svg class="icon"><use href="#i-shield-check"></use></svg>
-            <div>
-              <strong>Local workspace</strong>
-              <span>Photos stay on this machine.</span>
+          <div class="sidebar-runtime">
+            <div class="runtime-row">
+              <span class="runtime-dot" id="sidebar-dot" aria-hidden="true"></span>
+              <span>Local engine</span>
+              <strong id="sidebar-mode">Checking…</strong>
+            </div>
+            <div class="runtime-row">
+              <span>Database</span>
+              <strong id="sidebar-db">SQLite</strong>
+            </div>
+            <div class="runtime-row">
+              <span>Policy index</span>
+              <strong id="sidebar-vector">Local JSON</strong>
             </div>
           </div>
           <span class="version" id="app-version">Vigil</span>
@@ -183,15 +224,29 @@
             <button id="menu-toggle" class="icon-button menu-button" type="button" aria-label="Open menu" aria-controls="app-sidebar" aria-expanded="false">
               <svg class="icon"><use href="#i-menu"></use></svg>
             </button>
-            <div class="topbar-crumb">
-              <span>Workspace</span>
-              <strong id="topbar-view">Analyze a photo</strong>
+            <div class="breadcrumb">
+              <span>Vigil</span>
+              <svg class="icon breadcrumb-sep"><use href="#i-chevron-right"></use></svg>
+              <strong id="topbar-view">Frame check</strong>
             </div>
           </div>
+
+          <button id="command-trigger" class="command-trigger" type="button" aria-haspopup="dialog">
+            <svg class="icon"><use href="#i-search"></use></svg>
+            <span>Search or jump to…</span>
+            <kbd id="command-kbd">Ctrl K</kbd>
+          </button>
+
           <div class="topbar-actions">
             <button id="mode-pill" class="status-pill" type="button" aria-haspopup="dialog" title="View runtime details">
               <span class="status-dot" aria-hidden="true"></span>
               <span id="mode-label">Checking status…</span>
+            </button>
+            <button id="command-mobile" class="icon-button command-mobile" type="button" aria-label="Open command menu" aria-haspopup="dialog">
+              <svg class="icon"><use href="#i-search"></use></svg>
+            </button>
+            <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch to dark mode" title="Switch theme">
+              <svg class="icon"><use id="theme-icon" href="#i-moon"></use></svg>
             </button>
             <details class="api-menu">
               <summary>API key</summary>
@@ -201,55 +256,58 @@
                 <p>Kept in this tab. Leave blank for this local workspace.</p>
               </div>
             </details>
-            <a class="topbar-link" href="/docs">API docs</a>
+            <a class="topbar-link" href="/docs">API</a>
           </div>
         </header>
 
         <main id="main-content" class="page-content">
-          <section id="view-analyze" class="view" aria-labelledby="analyze-title">
-            <div class="page-head">
-              <div>
-                <p class="page-kicker">Frame check</p>
-                <h1 id="analyze-title">Check a site photo</h1>
-                <p class="page-lede">
-                  Add a photo and Vigil will show you what it found, which policy applies, and what to do next.
-                  Every finding is saved to the incident log for a person to review.
-                </p>
+          <section id="view-analyze" class="view view-analyze" aria-labelledby="analyze-title">
+            <div class="view-toolbar">
+              <div class="view-heading">
+                <h1 id="analyze-title">Frame check</h1>
+                <p>Add a site photo and review what needs attention.</p>
               </div>
-              <a class="btn btn-outline-secondary btn-sm" href="#help">
-                <svg class="icon"><use href="#i-help"></use></svg>
-                How it works
-              </a>
+              <div class="view-toolbar-actions">
+                <ol class="mini-steps" aria-label="Check progress">
+                  <li class="step is-current" id="step-upload">
+                    <span class="step-number">1</span>
+                    <span class="step-copy">Add</span>
+                  </li>
+                  <li class="step" id="step-review">
+                    <span class="step-number">2</span>
+                    <span class="step-copy">Review</span>
+                  </li>
+                  <li class="step" id="step-followup">
+                    <span class="step-number">3</span>
+                    <span class="step-copy">Log</span>
+                  </li>
+                </ol>
+                <div class="toolbar-actions">
+                  <button id="add-frames" class="btn btn-primary btn-sm" type="button">
+                    <svg class="icon"><use href="#i-plus"></use></svg>
+                    Add frames
+                  </button>
+                  <button id="export-session" class="btn btn-outline-secondary btn-sm" type="button" disabled>
+                    <svg class="icon"><use href="#i-download"></use></svg>
+                    Export
+                  </button>
+                </div>
+              </div>
             </div>
-
-            <ol class="step-list" aria-label="How a check works">
-              <li class="step is-current" id="step-upload">
-                <span class="step-number">1</span>
-                <span class="step-copy"><strong>Add a photo</strong><small>Choose or drop a frame</small></span>
-              </li>
-              <li class="step" id="step-review">
-                <span class="step-number">2</span>
-                <span class="step-copy"><strong>Review findings</strong><small>See what needs attention</small></span>
-              </li>
-              <li class="step" id="step-followup">
-                <span class="step-number">3</span>
-                <span class="step-copy"><strong>Follow up</strong><small>Log and review in Incidents</small></span>
-              </li>
-            </ol>
 
             <div class="analyze-grid">
               <section class="card app-card frame-card" aria-labelledby="frame-title">
-                <div class="card-header">
+                <div class="panel-head">
                   <div>
-                    <p class="card-kicker">Step 1</p>
-                    <h2 id="frame-title">Add a site photo</h2>
+                    <p class="eyebrow">Input</p>
+                    <h2 id="frame-title">Frame</h2>
                   </div>
                   <div class="card-actions">
                     <span id="frame-meta" class="frame-meta"></span>
                     <button id="clear-session" class="btn btn-sm btn-outline-secondary" type="button" hidden>Start over</button>
                   </div>
                 </div>
-                <div class="card-body">
+                <div class="panel-body frame-body">
                   <input id="file" type="file" accept="image/*" multiple hidden aria-label="Frame files" />
 
                   <div id="drop" class="dropzone">
@@ -264,7 +322,7 @@
                       <button id="sample" class="btn btn-link" type="button">Try a sample photo</button>
                     </div>
                     <p class="dropzone-note">
-                      <svg class="icon"><use href="#i-shield-check"></use></svg>
+                      <svg class="icon"><use href="#i-lock"></use></svg>
                       JPG, PNG, or WebP · up to 15 MB · processed on this machine
                     </p>
                   </div>
@@ -291,25 +349,17 @@
               </section>
 
               <section class="card app-card results-card" aria-labelledby="reports-title">
-                <div class="card-header">
+                <div class="panel-head">
                   <div>
-                    <p class="card-kicker">Step 2</p>
-                    <h2 id="reports-title">Review findings</h2>
+                    <p class="eyebrow">Output</p>
+                    <h2 id="reports-title">Findings <span id="summary" class="panel-count"></span></h2>
                   </div>
                   <div class="card-actions">
                     <button id="scope-toggle" class="btn btn-sm btn-outline-secondary" type="button" hidden>Show all photos</button>
-                    <button id="export-session" class="btn btn-sm btn-outline-secondary" type="button" disabled>
-                      <svg class="icon"><use href="#i-download"></use></svg>
-                      Export
-                    </button>
                   </div>
                 </div>
-                <div class="card-body">
-                  <div class="results-summary">
-                    <span id="summary" class="frame-meta"></span>
-                    <div id="session-severity" class="severity-strip" hidden></div>
-                  </div>
-
+                <div class="panel-body results-body">
+                  <div id="session-severity" class="severity-strip" hidden></div>
                   <div id="reports" class="reports">
                     <div class="empty-state">
                       <span class="empty-icon"><svg class="icon"><use href="#i-camera"></use></svg></span>
@@ -318,30 +368,21 @@
                     </div>
                   </div>
                 </div>
+                <div class="panel-foot">
+                  <span>Every finding is saved to the incident log.</span>
+                  <a class="panel-link" href="#reports">Open incidents <svg class="icon"><use href="#i-arrow-right"></use></svg></a>
+                </div>
               </section>
-            </div>
-
-            <div class="next-step-card">
-              <div class="next-step-icon"><svg class="icon"><use href="#i-list-check"></use></svg></div>
-              <div>
-                <strong>Every finding is saved automatically</strong>
-                <p>Open <a href="#reports">Incidents</a> to filter the log, read the full report, and record a review decision.</p>
-              </div>
-              <a class="btn btn-sm btn-outline-secondary" href="#reports">Open incidents <svg class="icon"><use href="#i-arrow-right"></use></svg></a>
             </div>
           </section>
 
-          <section id="view-reports" class="view" aria-labelledby="log-title" hidden>
-            <div class="page-head">
-              <div>
-                <p class="page-kicker">Audit trail</p>
+          <section id="view-reports" class="view view-reports" aria-labelledby="log-title" hidden>
+            <div class="view-toolbar">
+              <div class="view-heading">
                 <h1 id="log-title">Incidents</h1>
-                <p class="page-lede">
-                  Every report is kept with its evidence, policy citations, and review history. Filter the log,
-                  open a report, and record a decision.
-                </p>
+                <p>Search the audit trail and record a review decision.</p>
               </div>
-              <div class="page-actions">
+              <div class="toolbar-actions">
                 <button id="refresh-reports" class="btn btn-sm btn-outline-secondary" type="button">
                   <svg class="icon"><use href="#i-refresh"></use></svg>
                   Refresh
@@ -357,42 +398,33 @@
             <div id="stats-grid" class="stats-grid" aria-label="Report statistics"></div>
 
             <section class="card app-card log-card" aria-labelledby="log-table-title">
-              <div class="card-header">
+              <div class="panel-head">
                 <div>
-                  <p class="card-kicker">Reports</p>
+                  <p class="eyebrow">Audit trail</p>
                   <h2 id="log-table-title">All incidents</h2>
                 </div>
                 <span id="log-count" class="frame-meta"></span>
               </div>
               <div class="card-body card-body-tight">
                 <div class="filter-bar">
-                  <label class="field field-search">
-                    <span>Search</span>
-                    <span class="input-with-icon">
-                      <svg class="icon"><use href="#i-search"></use></svg>
-                      <input id="report-search" type="search" placeholder="Hazard, clause, or summary" />
-                    </span>
-                  </label>
-                  <label class="field">
-                    <span>Severity</span>
-                    <select id="severity-filter">
-                      <option value="">All severities</option>
-                      <option value="critical">Critical</option>
-                      <option value="high">High</option>
-                      <option value="medium">Medium</option>
-                      <option value="low">Low</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Hazard</span>
-                    <select id="hazard-filter">
-                      <option value="">All hazards</option>
-                      <option value="ppe_missing_helmet">Missing helmet</option>
-                      <option value="ppe_missing_vest">Missing hi-vis vest</option>
-                      <option value="unauthorized_zone">Restricted zone</option>
-                      <option value="pedestrian_vehicle_proximity">Worker–vehicle proximity</option>
-                    </select>
-                  </label>
+                  <span class="input-with-icon filter-search">
+                    <svg class="icon"><use href="#i-search"></use></svg>
+                    <input id="report-search" type="search" placeholder="Search incidents…" aria-label="Search incidents" />
+                  </span>
+                  <select id="severity-filter" aria-label="Filter by severity">
+                    <option value="">All severities</option>
+                    <option value="critical">Critical</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                  <select id="hazard-filter" aria-label="Filter by hazard">
+                    <option value="">All hazards</option>
+                    <option value="ppe_missing_helmet">Missing helmet</option>
+                    <option value="ppe_missing_vest">Missing hi-vis vest</option>
+                    <option value="unauthorized_zone">Restricted zone</option>
+                    <option value="pedestrian_vehicle_proximity">Worker–vehicle proximity</option>
+                  </select>
                   <label class="check">
                     <input id="review-only" type="checkbox" />
                     <span>Needs review</span>
@@ -411,15 +443,11 @@
             </section>
           </section>
 
-          <section id="view-policies" class="view" aria-labelledby="policy-title" hidden>
-            <div class="page-head">
-              <div>
-                <p class="page-kicker">Grounding layer</p>
+          <section id="view-policies" class="view view-policies" aria-labelledby="policy-title" hidden>
+            <div class="view-toolbar">
+              <div class="view-heading">
                 <h1 id="policy-title">Policy library</h1>
-                <p class="page-lede">
-                  Search the policy text directly to see what Vigil can cite. Add your own documents when your
-                  site has its own rules.
-                </p>
+                <p>Search the grounding corpus or add site documents.</p>
               </div>
               <span class="corpus-pill">
                 <strong id="policy-chunks">—</strong>
@@ -429,13 +457,13 @@
 
             <div class="policy-layout">
               <aside class="card app-card policy-side">
-                <div class="card-header">
+                <div class="panel-head">
                   <div>
-                    <p class="card-kicker">Search</p>
+                    <p class="eyebrow">Search</p>
                     <h2>Find a clause</h2>
                   </div>
                 </div>
-                <div class="card-body">
+                <div class="panel-body">
                   <form id="policy-form" class="search-form">
                     <label for="policy-query" class="sr-only">Search policy clauses</label>
                     <span class="input-with-icon">
@@ -479,20 +507,20 @@
               </aside>
 
               <section class="card app-card policy-results-panel" aria-labelledby="results-title">
-                <div class="card-header">
+                <div class="panel-head">
                   <div>
-                    <p class="card-kicker">Hybrid search</p>
+                    <p class="eyebrow">Hybrid search</p>
                     <h2 id="results-title">Results</h2>
                   </div>
                   <div class="card-actions">
                     <label class="check check-small">
                       <input id="show-scores" type="checkbox" />
-                      <span>Show retrieval details</span>
+                      <span>Retrieval details</span>
                     </label>
                     <span id="policy-meta" class="frame-meta"></span>
                   </div>
                 </div>
-                <div class="card-body">
+                <div class="panel-body">
                   <div id="policy-results" class="policy-results">
                     <div class="empty-state">
                       <span class="empty-icon"><svg class="icon"><use href="#i-book"></use></svg></span>
@@ -505,149 +533,163 @@
             </div>
           </section>
 
-          <section id="view-help" class="view" aria-labelledby="help-title" hidden>
-            <div class="page-head">
-              <div>
-                <p class="page-kicker">About Vigil</p>
-                <h1 id="help-title">How it works</h1>
-                <p class="page-lede">
-                  Vigil checks one site photo at a time. It finds objects, applies simple safety rules, retrieves
-                  the relevant policy, and asks a person to review anything that needs a decision.
-                </p>
+          <section id="view-system" class="view view-system" aria-labelledby="system-title" hidden>
+            <div class="view-toolbar">
+              <div class="view-heading">
+                <h1 id="system-title">System</h1>
+                <p>Runtime, storage, and the shape of the safety loop.</p>
               </div>
               <button class="btn btn-sm btn-outline-secondary" type="button" data-open-status>
                 <svg class="icon"><use href="#i-settings"></use></svg>
-                System details
+                Runtime details
               </button>
             </div>
 
-            <div class="help-grid">
-              <section class="card app-card">
-                <div class="card-header">
-                  <div>
-                    <p class="card-kicker">The check</p>
-                    <h2>From photo to review</h2>
+            <div class="system-scroll">
+              <div class="help-grid">
+                <section class="card app-card">
+                  <div class="panel-head">
+                    <div>
+                      <p class="eyebrow">Storage</p>
+                      <h2>Where your data lives</h2>
+                    </div>
                   </div>
-                </div>
-                <div class="card-body">
-                  <ol class="flow-list">
-                    <li>
-                      <span class="flow-number">1</span>
-                      <div><strong>Find the people and PPE</strong><p>The detector marks people, helmets, and high-visibility vests. Simple geometry decides whether a person is actually missing a helmet or vest.</p></div>
-                    </li>
-                    <li>
-                      <span class="flow-number">2</span>
-                      <div><strong>Check the policy</strong><p>The relevant policy clauses are retrieved and the report is written against them. Every citation must point to a real clause and quote the text verbatim.</p></div>
-                    </li>
-                    <li>
-                      <span class="flow-number">3</span>
-                      <div><strong>Review and sign off</strong><p>Reports are saved to the incident log automatically. A reviewer can approve, reject, or escalate. Escalations stay in the queue.</p></div>
-                    </li>
-                  </ol>
-                </div>
-              </section>
-
-              <section class="card app-card">
-                <div class="card-header">
-                  <div>
-                    <p class="card-kicker">Storage</p>
-                    <h2>Where your data lives</h2>
+                  <div class="panel-body">
+                    <dl class="storage-list">
+                      <div>
+                        <dt><svg class="icon"><use href="#i-database"></use></svg> Incident database</dt>
+                        <dd>
+                          <span id="help-db">SQLite</span>
+                          <code id="help-db-path">vigil.db</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt><svg class="icon"><use href="#i-book"></use></svg> Policy index</dt>
+                        <dd>
+                          <span id="help-vector">Local JSON index</span>
+                          <code id="help-vector-path">data/vector_store.json</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt><svg class="icon"><use href="#i-file"></use></svg> Source policies</dt>
+                        <dd><code id="help-policies">data/policies</code></dd>
+                      </div>
+                      <div>
+                        <dt><svg class="icon"><use href="#i-photo"></use></svg> Uploaded photos</dt>
+                        <dd><span>Processed in memory, not stored</span><code>Only the filename is saved</code></dd>
+                      </div>
+                    </dl>
+                    <p class="help-note">Read live from the running service. The default local setup needs no database server.</p>
                   </div>
-                </div>
-                <div class="card-body">
-                  <dl class="storage-list">
-                    <div>
-                      <dt><svg class="icon"><use href="#i-database"></use></svg> Incident database</dt>
-                      <dd>
-                        <span id="help-db">SQLite</span>
-                        <code id="help-db-path">vigil.db</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt><svg class="icon"><use href="#i-book"></use></svg> Policy index</dt>
-                      <dd>
-                        <span id="help-vector">Local JSON index</span>
-                        <code id="help-vector-path">data/vector_store.json</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt><svg class="icon"><use href="#i-file"></use></svg> Source policy files</dt>
-                      <dd><code id="help-policies">data/policies</code></dd>
-                    </div>
-                    <div>
-                      <dt><svg class="icon"><use href="#i-photo"></use></svg> Uploaded photos</dt>
-                      <dd><span>Processed in memory, not stored</span><code>Only the filename is saved in the report</code></dd>
-                    </div>
-                  </dl>
-                  <p class="help-note">These values are read live from the running service. The default local setup needs no database server.</p>
-                </div>
-              </section>
-            </div>
+                </section>
 
-            <section class="card app-card help-wide">
-              <div class="card-header">
-                <div>
-                  <p class="card-kicker">What gets saved</p>
-                  <h2>A report is an audit record</h2>
-                </div>
+                <section class="card app-card">
+                  <div class="panel-head">
+                    <div>
+                      <p class="eyebrow">Pipeline</p>
+                      <h2>From photo to review</h2>
+                    </div>
+                  </div>
+                  <div class="panel-body">
+                    <ol class="flow-list">
+                      <li>
+                        <span class="flow-number">1</span>
+                        <div><strong>Find people and PPE</strong><p>The detector marks people, helmets, and high-visibility vests. Simple geometry decides whether gear is actually missing.</p></div>
+                      </li>
+                      <li>
+                        <span class="flow-number">2</span>
+                        <div><strong>Ground the finding</strong><p>Relevant policy clauses are retrieved and every citation must resolve to a real clause with a verbatim quote.</p></div>
+                      </li>
+                      <li>
+                        <span class="flow-number">3</span>
+                        <div><strong>Review and sign off</strong><p>Reports are saved automatically. A reviewer can approve, reject, or escalate; escalations stay in the queue.</p></div>
+                      </li>
+                    </ol>
+                  </div>
+                </section>
               </div>
-              <div class="card-body">
-                <div class="saved-grid">
-                  <div><strong>Finding</strong><p>Hazard type, severity, confidence, and the frame reference.</p></div>
-                  <div><strong>Evidence</strong><p>The exact policy clause and the verbatim quote used to support the finding.</p></div>
-                  <div><strong>Decision</strong><p>The model and latency, plus every human review decision with reviewer and note.</p></div>
+
+              <section class="card app-card help-wide">
+                <div class="panel-head">
+                  <div>
+                    <p class="eyebrow">Audit record</p>
+                    <h2>What gets saved</h2>
+                  </div>
                 </div>
-                <p class="help-note">
-                  In the default local setup, the incident database is the SQLite file shown above. Set
-                  <code>VIGIL_DATABASE_URL</code> to a PostgreSQL URL and <code>VIGIL_VECTOR_BACKEND=pgvector</code>
-                  for a shared deployment. The same policy index then lives in a <code>chunks</code> table.
-                </p>
+                <div class="panel-body">
+                  <div class="saved-grid">
+                    <div><strong>Finding</strong><p>Hazard type, severity, confidence, and the frame reference.</p></div>
+                    <div><strong>Evidence</strong><p>The exact clause and the verbatim quote used to support the finding.</p></div>
+                    <div><strong>Decision</strong><p>The model and latency, plus every human review with reviewer and note.</p></div>
+                  </div>
+                  <p class="help-note">
+                    Set <code>VIGIL_DATABASE_URL</code> to a PostgreSQL URL and
+                    <code>VIGIL_VECTOR_BACKEND=pgvector</code> for a shared deployment. The
+                    policy index then lives in a <code>chunks</code> table.
+                  </p>
+                </div>
+              </section>
+
+              <div class="help-grid help-grid-bottom">
+                <section class="card app-card">
+                  <div class="panel-head">
+                    <div>
+                      <p class="eyebrow">Privacy</p>
+                      <h2>What stays local</h2>
+                    </div>
+                  </div>
+                  <div class="panel-body">
+                    <ul class="plain-list">
+                      <li>Photos are processed by the local detector and are not uploaded to a third party.</li>
+                      <li>The default reasoning responder is deterministic and offline. No external model is called.</li>
+                      <li>No face recognition, identity matching, or biometric data is used.</li>
+                    </ul>
+                  </div>
+                </section>
+                <section class="card app-card">
+                  <div class="panel-head">
+                    <div>
+                      <p class="eyebrow">Scope</p>
+                      <h2>What Vigil does not do</h2>
+                    </div>
+                  </div>
+                  <div class="panel-body">
+                    <ul class="plain-list">
+                      <li>It does not replace a safety officer’s judgement or sign-off.</li>
+                      <li>It checks single frames; video tracking is not included yet.</li>
+                      <li>The bundled policy library is sample text, not legal advice.</li>
+                    </ul>
+                  </div>
+                </section>
               </div>
-            </section>
 
-            <div class="help-grid help-grid-bottom">
-              <section class="card app-card">
-                <div class="card-header">
-                  <div>
-                    <p class="card-kicker">Privacy</p>
-                    <h2>What stays local</h2>
-                  </div>
-                </div>
-                <div class="card-body">
-                  <ul class="plain-list">
-                    <li>Photos are processed by the local detector and are not uploaded to a third party.</li>
-                    <li>The default reasoning responder is deterministic and offline. No external model is called.</li>
-                    <li>No face recognition, identity matching, or biometric data is used.</li>
-                  </ul>
-                </div>
-              </section>
-              <section class="card app-card">
-                <div class="card-header">
-                  <div>
-                    <p class="card-kicker">Scope</p>
-                    <h2>What Vigil does not do</h2>
-                  </div>
-                </div>
-                <div class="card-body">
-                  <ul class="plain-list">
-                    <li>It does not replace a safety officer’s judgement or sign-off.</li>
-                    <li>It checks single frames; video tracking is not included yet.</li>
-                    <li>The bundled policy library is sample text, not legal advice.</li>
-                  </ul>
-                </div>
-              </section>
-            </div>
-
-            <div class="help-actions">
-              <a class="btn btn-primary" href="#analyze">
-                <svg class="icon"><use href="#i-camera"></use></svg>
-                Check a photo
-              </a>
-              <a class="btn btn-outline-secondary" href="#reports">Open incidents</a>
-              <a class="btn btn-outline-secondary" href="/docs">Read the API docs</a>
+              <div class="help-actions">
+                <a class="btn btn-primary" href="#analyze">
+                  <svg class="icon"><use href="#i-camera"></use></svg>
+                  Check a photo
+                </a>
+                <a class="btn btn-outline-secondary" href="#reports">Open incidents</a>
+                <a class="btn btn-outline-secondary" href="/docs">Read the API docs</a>
+              </div>
             </div>
           </section>
         </main>
+
+        <footer class="app-statusbar" aria-label="Runtime status">
+          <div class="statusbar-left">
+            <span class="status-item" id="status-api"><i class="status-led" aria-hidden="true"></i> API</span>
+            <span class="status-sep" aria-hidden="true"></span>
+            <span class="status-item" id="status-db" title="Incident database">SQLite</span>
+            <span class="status-item" id="status-vector" title="Policy index">Local JSON</span>
+            <span class="status-item" id="status-detector" title="Detector">Detector</span>
+            <span class="status-item" id="status-reports" title="Reports recorded">— reports</span>
+          </div>
+          <div class="statusbar-right">
+            <span class="status-item status-offline" id="status-mode">Offline</span>
+            <span class="status-sep" aria-hidden="true"></span>
+            <span class="status-item" id="status-version">Vigil</span>
+          </div>
+        </footer>
       </div>
     </div>
 
@@ -665,7 +707,7 @@
     <dialog id="status-dialog" class="dialog status-dialog" aria-labelledby="status-title">
       <div class="dialog-head">
         <div>
-          <p class="card-kicker">Runtime</p>
+          <p class="eyebrow">Runtime</p>
           <h2 id="status-title">System status</h2>
         </div>
         <button class="icon-button" type="button" data-close="status-dialog" aria-label="Close status">
@@ -677,6 +719,22 @@
         Offline mode is a deterministic responder. It makes no external model requests.
         Set <code>VIGIL_LLM_BACKEND</code> to <code>openai</code> or <code>anthropic</code>
         to use a hosted model.
+      </div>
+    </dialog>
+
+    <dialog id="command-dialog" class="dialog command-dialog" aria-labelledby="command-title">
+      <div class="command-search">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <label for="command-input" class="sr-only">Search commands</label>
+        <input id="command-input" type="text" placeholder="Type a command or page name…" autocomplete="off" spellcheck="false" />
+        <kbd>Esc</kbd>
+      </div>
+      <h2 id="command-title" class="sr-only">Command menu</h2>
+      <div id="command-list" class="command-list" role="listbox" aria-label="Commands"></div>
+      <div class="command-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+        <span><kbd>Enter</kbd> select</span>
+        <span><kbd>Esc</kbd> close</span>
       </div>
     </dialog>
 

@@ -19,13 +19,15 @@ Open two tabs and leave them warm:
 
 - `http://localhost:8000/app/?sample=1` — the sample runs on load, so the first
   frame of the recording is already populated. Add the second frame during the
-  take to show queueing. The **How it works** view shows the live storage paths
+  take to show queueing. The **System** view shows the live storage paths
   if you want to mention where the audit trail lives.
 - `http://localhost:8000/docs` — optional, only if you want to mention the API.
 
 Record at 1440×900 or larger. Hide the browser bookmarks bar; close anything with
-keys or personal data. The default responder is offline and labelled
-`offline policy responder` — that is intentional, not a missing step.
+keys or personal data. The console has a command menu (**Ctrl/Cmd K**), a
+light/dark toggle, and a status bar showing the active backends. The default
+responder is offline and labelled `offline policy responder` — that is
+intentional, not a missing step.
 
 ## Shot list
 
