@@ -134,9 +134,9 @@ fly deploy
 pushed:
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
-# -> ghcr.io/<owner>/vigil:v1.1.0 and :latest
+git tag v1.2.0
+git push origin v1.2.0
+# -> ghcr.io/<owner>/vigil:v1.2.0 and :latest
 ```
 
 Then:
@@ -146,7 +146,7 @@ docker run -d --name vigil -p 8000:8000 \
   -v "$PWD/models:/app/models:ro" \
   -v vigil-data:/app/data \
   -e VIGIL_API_KEY=... \
-  ghcr.io/<owner>/vigil:v1.1.0
+  ghcr.io/<owner>/vigil:v1.2.0
 ```
 
 The image seeds `data/policies` on boot and exposes `/ready`; `vigil-data` keeps
@@ -159,13 +159,13 @@ From a clean checkout with the weights in `models/`:
 
 ```bash
 gh repo create vigil --public --source=. --remote=origin --push
-git tag v1.1.0
-git push origin v1.1.0
-gh release create v1.1.0 \
+git tag v1.2.0
+git push origin v1.2.0
+gh release create v1.2.0 \
   models/vigil-ppe-yolo11s.pt \
   models/label_map.json \
   models/vigil_metrics.json \
-  --title "v1.1.0 — safety operations console + fine-tuned detector" \
+  --title "v1.2.0 — redesigned operations console" \
   --notes "YOLO11s PPE weights, class map, and validation metrics."
 ```
 

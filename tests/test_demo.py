@@ -19,7 +19,8 @@ def test_app_page_is_served(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "Vigil" in response.text
-    assert "Incident reports" in response.text
+    assert "Check a site photo" in response.text
+    assert "Where your data lives" in response.text
     assert 'id="upload"' in response.text
     assert 'id="replace"' in response.text
 
@@ -48,6 +49,7 @@ def test_app_assets_are_available(client: TestClient) -> None:
         "/app/app.js",
         "/app/favicon.svg",
         "/app/site-two-workers.jpg",
+        "/app/vendor/tabler/tabler.min.css",
     ):
         assert client.get(path).status_code == 200, path
 

@@ -26,6 +26,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from sqlalchemy.engine import make_url
 
 from vigil import __version__
 from vigil.api.deps import Services
@@ -75,6 +76,27 @@ def check_upload(size: int, limit_mb: int, label: str) -> None:
 # --------------------------------------------------------------------------- #
 # health
 # --------------------------------------------------------------------------- #
+def database_location(url: str) -> str:
+    """Return a safe, human-readable database location (never a password)."""
+    parsed = make_url(url)
+    if parsed.get_backend_name() == "sqlite":
+        database = parsed.database or "vigil.db"
+        if database in {":memory:", ""} or database.startswith("file:"):
+            return database or "in-memory"
+        return str(Path(database).expanduser().resolve())
+    host = parsed.host or "localhost"
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"{host}{port}/{parsed.database or 'vigil'}"
+
+
+def local_path(value: str | Path) -> str:
+    """Resolve a local path for display without failing on odd values."""
+    try:
+        return str(Path(value).expanduser().resolve())
+    except OSError:
+        return str(value)
+
+
 @router.get("/health")
 def health(request: Request) -> dict[str, object]:
     svc = services(request)
@@ -89,6 +111,14 @@ def health(request: Request) -> dict[str, object]:
         "embedding_backend": svc.settings.embedding_backend,
         "embedding_model": svc.settings.embedding_model,
         "vector_backend": svc.store.backend,
+        "vector_location": (
+            local_path(svc.settings.memory_store_path)
+            if svc.store.backend == "memory"
+            else "PostgreSQL (chunks table)"
+        ),
+        "database_backend": make_url(svc.settings.database_url).get_backend_name(),
+        "database_location": database_location(svc.settings.database_url),
+        "policies_location": local_path(svc.settings.policies_dir),
         "chunks": len(svc.store),
         "detector_model": Path(svc.settings.yolo_model).name,
         "langgraph": LANGGRAPH_AVAILABLE,

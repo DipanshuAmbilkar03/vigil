@@ -30,11 +30,13 @@ claim cites a verified policy clause.
   pgvector, and a GHCR release workflow that builds, smoke-tests, and publishes
   the container. Both SQLite/memory and Postgres/pgvector profiles run in CI;
   **89 tests**, clean `ruff`/`mypy`.
-- Built a three-view safety-operations console served by FastAPI itself — frame
-  queue, searchable incident log with persisted human review, and a policy
-  library with hybrid-search inspection and document ingestion. The whole stack
-  runs offline with a deterministic responder and hash embeddings, and switches
-  to OpenAI/Anthropic + pgvector through environment variables.
+- Built a responsive four-view safety-operations console served by FastAPI
+  itself — guided frame check, searchable incident log with persisted human
+  review, policy library with hybrid-search inspection and ingestion, and a
+  live storage explainer. Tabler components are vendored so the page needs no
+  CDN or JS build. The whole stack runs offline with a deterministic responder
+  and hash embeddings, and switches to OpenAI/Anthropic + pgvector through
+  environment variables.
 
 ## Tech keywords
 

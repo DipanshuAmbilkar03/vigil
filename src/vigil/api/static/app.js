@@ -32,8 +32,8 @@ const state = {
   reportDetail: null,
   view: "analyze",
   filters: { query: "", severity: "", hazard: "", needsReview: false },
-  session: { frames: [], activeId: null, running: false, showAll: false, seq: 0 },
-  policy: { query: "", loaded: false, token: 0 },
+  session: { frames: [], activeId: null, running: false, showAll: false, seq: 0, reviewed: false },
+  policy: { query: "", loaded: false, token: 0, body: null },
 };
 
 const el = (tag, className, text) => {
@@ -163,7 +163,7 @@ async function api(path, options = {}) {
 
   if (!response.ok) {
     if (response.status === 401) {
-      const details = document.querySelector(".key");
+      const details = document.querySelector(".api-menu");
       if (details) details.open = true;
       throw new Error("This deployment requires an API key. Open “API key” in the header.");
     }
@@ -206,13 +206,20 @@ function renderHealth(health) {
     ? "Deterministic policy responder — no external LLM calls"
     : `Hosted model: ${backend} · ${model}`;
 
-  $("hero-detector").textContent = health.vision
-    ? health.detector_model || "YOLO"
-    : "vision not installed";
-  $("hero-chunks").textContent = String(health.chunks ?? "—");
-  $("hero-reasoning").textContent = offline ? "Offline · no API calls" : `${backend} · ${model}`;
   $("policy-chunks").textContent = String(health.chunks ?? "—");
   $("app-version").textContent = health.version ? `Vigil v${health.version}` : "Vigil";
+
+  const databaseBackend = health.database_backend || "sqlite";
+  const databaseLabel =
+    databaseBackend === "sqlite" ? "SQLite file" : databaseBackend === "postgresql" ? "PostgreSQL" : databaseBackend;
+  const vectorLabel =
+    health.vector_backend === "pgvector" ? "PostgreSQL + pgvector" : "Local JSON index";
+
+  $("help-db").textContent = databaseLabel;
+  $("help-db-path").textContent = health.database_location || "vigil.db";
+  $("help-vector").textContent = vectorLabel;
+  $("help-vector-path").textContent = health.vector_location || "data/vector_store.json";
+  $("help-policies").textContent = health.policies_location || "data/policies";
 
   const statusBody = $("status-body");
   clear(statusBody);
@@ -227,7 +234,9 @@ function renderHealth(health) {
         ? "hash (local)"
         : `${health.embedding_backend} · ${health.embedding_model || ""}`,
     ),
-    statusRow("Vector store", health.vector_backend || "—"),
+    statusRow("Incident database", `${databaseLabel} · ${health.database_location || "vigil.db"}`),
+    statusRow("Policy index", `${vectorLabel} · ${health.vector_location || "data/vector_store.json"}`),
+    statusRow("Policy files", health.policies_location || "data/policies"),
     statusRow("Policy clauses", String(health.chunks ?? "—")),
     statusRow(
       "Detector",
@@ -271,10 +280,10 @@ async function loadHealth() {
     modePill.classList.remove("hosted");
     modePill.classList.add("error");
     $("mode-label").textContent = "API unavailable";
-    $("hero-detector").textContent = "unavailable";
-    $("hero-chunks").textContent = "—";
-    $("hero-reasoning").textContent = "unavailable";
     $("policy-chunks").textContent = "—";
+    for (const id of ["help-db", "help-db-path", "help-vector", "help-vector-path", "help-policies"]) {
+      $(id).textContent = "unavailable";
+    }
     console.error(error);
   }
 }
@@ -341,16 +350,46 @@ async function loadStats() {
 /* Navigation                                                                  */
 /* -------------------------------------------------------------------------- */
 
-const VIEWS = ["analyze", "reports", "policies"];
+const VIEWS = ["analyze", "reports", "policies", "help"];
 const VIEW_TITLES = {
-  analyze: "Vigil — Safety operations console",
-  reports: "Vigil — Incident log",
+  analyze: "Vigil — Safety operations",
+  reports: "Vigil — Incidents",
   policies: "Vigil — Policy library",
+  help: "Vigil — How it works",
+};
+const VIEW_LABELS = {
+  analyze: "Analyze a photo",
+  reports: "Incidents",
+  policies: "Policy library",
+  help: "How it works",
 };
 
 function readView() {
   const raw = window.location.hash.replace(/^#/, "").split("?")[0];
   return VIEWS.includes(raw) ? raw : "analyze";
+}
+
+function setSidebar(open) {
+  document.body.classList.toggle("sidebar-open", open);
+  const toggle = $("menu-toggle");
+  if (toggle) toggle.setAttribute("aria-expanded", String(open));
+  const backdrop = $("sidebar-backdrop");
+  if (backdrop) backdrop.hidden = !open;
+}
+
+function updateSteps() {
+  const frames = state.session.frames;
+  const done = framesWithResults();
+  const hasFrames = frames.length > 0;
+  const mark = (id, current, complete) => {
+    const node = $(id);
+    if (!node) return;
+    node.classList.toggle("is-current", Boolean(current));
+    node.classList.toggle("is-done", Boolean(complete));
+  };
+  mark("step-upload", !hasFrames, hasFrames);
+  mark("step-review", hasFrames && done.length === 0, done.length > 0);
+  mark("step-followup", done.length > 0 && !state.session.reviewed, state.session.reviewed);
 }
 
 function showView(view) {
@@ -359,13 +398,16 @@ function showView(view) {
     const section = $(`view-${name}`);
     if (section) section.hidden = name !== view;
   }
-  for (const tab of $$(".tab")) {
+  for (const tab of $$(".nav-item[data-view]")) {
     const active = tab.dataset.view === view;
     tab.classList.toggle("active", active);
     if (active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
+  $("topbar-view").textContent = VIEW_LABELS[view] || VIEW_LABELS.analyze;
   document.title = VIEW_TITLES[view] || VIEW_TITLES.analyze;
+  setSidebar(false);
+  updateSteps();
   window.scrollTo({ top: 0, behavior: "auto" });
 
   if (view === "reports") {
@@ -812,6 +854,7 @@ function refreshAnalyze() {
   renderActiveFrame();
   renderSessionReports();
   renderSessionStatus();
+  updateSteps();
 }
 
 function addFiles(fileList) {
@@ -921,6 +964,7 @@ function clearSession() {
   state.session.activeId = null;
   state.session.showAll = false;
   state.session.running = false;
+  state.session.reviewed = false;
   $("drop").hidden = false;
   $("file").value = "";
   $("scope-toggle").hidden = true;
@@ -1197,13 +1241,13 @@ function buildReviewShell(report, reviews) {
 
   const actions = el("div", "review-actions");
   const decisions = [
-    ["approved", "Approve", "approve", "Approved"],
-    ["rejected", "Reject", "reject", "Rejected"],
-    ["escalated", "Escalate", "escalate", "Escalated"],
+    ["approved", "Approve", "btn btn-sm btn-success", "Approved"],
+    ["rejected", "Reject", "btn btn-sm btn-outline-danger", "Rejected"],
+    ["escalated", "Escalate", "btn btn-sm btn-outline-warning", "Escalated"],
   ];
   const buttons = [];
   for (const [decision, label, className, pastTense] of decisions) {
-    const button = el("button", `ghost small ${className}`, label);
+    const button = el("button", className, label);
     button.type = "button";
     button.addEventListener("click", async () => {
       const name = reviewer.value.trim() || "console reviewer";
@@ -1215,6 +1259,8 @@ function buildReviewShell(report, reviews) {
         await api(`/reports/${encodeURIComponent(report.event_id)}/review?${params}`, {
           method: "POST",
         });
+        state.session.reviewed = true;
+        updateSteps();
         toast(`${pastTense} ${report.hazard_label}.`);
         await loadReports();
         await openReport(report.event_id, { keepOpen: true });
@@ -1324,8 +1370,10 @@ function policyEmpty(message, detail = "") {
 }
 
 function renderPolicyResults(body) {
+  state.policy.body = body;
   const container = $("policy-results");
   const chunks = body.chunks || [];
+  container.classList.toggle("hide-scores", !$("show-scores").checked);
   $("policy-meta").textContent = chunks.length
     ? `${plural(chunks.length, "clause")} · ${body.backend}`
     : body.backend || "";
@@ -1352,10 +1400,10 @@ function renderPolicyResults(body) {
     meta.append(el("span", null, chunk.source || "policy"));
     if (chunk.section_path) meta.append(el("span", null, chunk.section_path));
     if (chunk.bm25_score !== null && chunk.bm25_score !== undefined) {
-      meta.append(el("span", null, `BM25 ${Number(chunk.bm25_score).toFixed(2)}`));
+      meta.append(el("span", "score-detail", `BM25 ${Number(chunk.bm25_score).toFixed(2)}`));
     }
     if (chunk.vector_score !== null && chunk.vector_score !== undefined) {
-      meta.append(el("span", null, `vector ${Number(chunk.vector_score).toFixed(3)}`));
+      meta.append(el("span", "score-detail", `vector ${Number(chunk.vector_score).toFixed(3)}`));
     }
     card.append(meta);
     container.append(card);
@@ -1487,9 +1535,26 @@ function exportLog(format) {
 /* -------------------------------------------------------------------------- */
 
 function wireNavigation() {
-  for (const tab of $$(".tab")) {
-    tab.addEventListener("click", () => navigate(tab.dataset.view));
+  for (const tab of $$(".nav-item[data-view]")) {
+    tab.addEventListener("click", (event) => {
+      event.preventDefault();
+      navigate(tab.dataset.view);
+    });
   }
+  const menu = $("menu-toggle");
+  const close = $("sidebar-close");
+  const backdrop = $("sidebar-backdrop");
+  menu?.addEventListener("click", () => setSidebar(!document.body.classList.contains("sidebar-open")));
+  close?.addEventListener("click", () => setSidebar(false));
+  backdrop?.addEventListener("click", () => setSidebar(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && document.body.classList.contains("sidebar-open")) {
+      setSidebar(false);
+    }
+  });
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 900) setSidebar(false);
+  });
   window.addEventListener("hashchange", () => showView(readView()));
 }
 
@@ -1601,7 +1666,15 @@ function wirePolicies() {
       runPolicySearch(button.dataset.query);
     });
   }
+  $("show-scores").addEventListener("change", (event) => {
+    $("policy-results").classList.toggle("hide-scores", !event.target.checked);
+  });
   $("ingest-form").addEventListener("submit", ingestPolicies);
+}
+
+function openStatus() {
+  const dialog = $("status-dialog");
+  if (dialog && !dialog.open) dialog.showModal();
 }
 
 function wireDialogs() {
@@ -1616,7 +1689,10 @@ function wireDialogs() {
       if (event.target === dialog) dialog.close();
     });
   }
-  $("mode-pill").addEventListener("click", () => $("status-dialog").showModal());
+  $("mode-pill").addEventListener("click", openStatus);
+  for (const button of $$("[data-open-status]")) {
+    button.addEventListener("click", openStatus);
+  }
 }
 
 function initAuth() {

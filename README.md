@@ -95,8 +95,12 @@ uv run vigil serve
 ```
 
 Open **<http://localhost:8000/app/>**. The console is a static page served by
-FastAPI itself — no second process, no JS build, no framework — with three views.
-No image handy? Click **Load sample**, or open
+FastAPI itself — no second process and no JS build. It uses a vendored copy of
+[Tabler](https://github.com/tabler/tabler) (MIT) for its base components, so the
+page works offline. It has four views: a guided three-step check, the incident
+log, the policy library, and a storage/privacy explainer.
+
+No image handy? Click **Try a sample photo**, or open
 **<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
 
 - **Analyze.** Drop one or more frames, watch the queue, and inspect detections
@@ -110,6 +114,9 @@ No image handy? Click **Load sample**, or open
 - **Policy library.** Search the hybrid retrieval layer directly, inspect the
   BM25/vector scores, and ingest new `.md`, `.txt`, or `.pdf` policies. New
   clauses become citable immediately.
+- **How it works.** The same page explains the pipeline and shows the live
+  storage paths read from `/health`, so nobody has to guess where a report or an
+  index lives.
 
 ![Vigil console: a site frame with PPE detections overlaid, next to three cited incident reports with severity and grounding state](docs/demo.png)
 
@@ -120,6 +127,31 @@ The runtime status pill in the header reports the active reasoning, embedding,
 vector, and detector backends. The default is the offline deterministic responder
 — no external model request is made. Set `VIGIL_LLM_BACKEND` plus the relevant
 API key to move reasoning to OpenAI or Anthropic.
+
+### Where data lives
+
+| Data | Default local path | Production option |
+|---|---|---|
+| Events, reports, reviews | `vigil.db` (SQLite) | `VIGIL_DATABASE_URL=postgresql+psycopg://…` |
+| Policy vectors + chunk text | `data/vector_store.json` | Postgres `chunks` table with pgvector |
+| Source policy documents | `data/policies/` | Served from the image or a mounted volume |
+| Uploaded photos | Processed in memory, not stored | Same; only the filename is kept in the report |
+
+The SQLite database has three tables: `events` (the structured observation),
+`reports` (typed query columns plus the exact Pydantic JSON document), and
+`reviews` (an append-only human decision history). `/stats` reads aggregate
+counts from those tables; `/reports` and `/reports/{id}` read the audit trail.
+The policy index is rebuilt by `vigil ingest`, or on container boot when the
+store is empty. `GET /health` returns `database_location`, `vector_location`, and
+`policies_location`, which is what the **How it works** page displays.
+
+Inspect the local database directly:
+
+```bash
+sqlite3 vigil.db '.tables'
+sqlite3 vigil.db 'select event_id, hazard, captured_at from reports order by captured_at desc limit 5;'
+```
+
 
 A 60-second recording plan, with the exact numbers to quote, is in
 [`docs/demo-script.md`](docs/demo-script.md).

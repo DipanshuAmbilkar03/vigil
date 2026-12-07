@@ -29,6 +29,10 @@ def test_health_reports_backends(client: TestClient) -> None:
     assert body["llm_model"] == "fake-policy-responder"
     assert body["detector_model"]
     assert body["version"]
+    assert body["database_backend"] == "sqlite"
+    assert body["database_location"]
+    assert body["vector_location"]
+    assert body["policies_location"]
 
 
 def test_search_returns_clauses(client: TestClient) -> None:
