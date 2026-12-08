@@ -18,6 +18,8 @@ _CLAUSE_RE = re.compile(r"clause_id:\s*([A-Za-z0-9._-]+)")
 _TITLE_RE = re.compile(r"clause_id:\s*[A-Za-z0-9._-]+\s*\|\s*title:\s*([^\n|]+)")
 _HINT_RE = re.compile(r"SEVERITY_HINT:\s*([a-z]+)")
 _INVALID_RE = re.compile(r"INVALID_CITATIONS:\s*(.+)")
+_SENTENCE_RE = re.compile(r"[^.!?]+[.!?]+")
+_MAX_QUOTE_WORDS = 32
 
 
 class FakeLLM:
@@ -76,15 +78,26 @@ class FakeLLM:
 
 
 def _quote_for(clause_id: str, prompt: str) -> str:
-    """Pull a short verbatim snippet for the clause, so the verifier has real work."""
+    """Pull a short verbatim snippet for the clause, so the verifier has real work.
+
+    The offline responder should quote whole sentences. A cut-off quote reads
+    like a bug in the console even though it is verbatim, so prefer the first
+    complete sentence and only add a second when the total stays concise.
+    """
     for block in prompt.split("\n---\n"):
         if f"clause_id: {clause_id}" not in block:
             continue
         match = re.search(r"text:\s*(.+)", block)
         if not match:
             return ""
-        words = match.group(1).replace("…", "").split()
-        return " ".join(words[:14])
+        text = re.sub(r"\s+", " ", match.group(1).replace("…", "")).strip()
+        quote = ""
+        for sentence in _SENTENCE_RE.findall(text):
+            candidate = f"{quote} {sentence.strip()}".strip()
+            if quote and len(candidate.split()) > _MAX_QUOTE_WORDS:
+                break
+            quote = candidate
+        return quote or " ".join(text.split()[:_MAX_QUOTE_WORDS])
     return ""
 
 

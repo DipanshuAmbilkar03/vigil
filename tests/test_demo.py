@@ -15,16 +15,20 @@ def client(settings: Settings) -> TestClient:
 
 
 def test_app_page_is_served(client: TestClient) -> None:
-    response = client.get("/app/")
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/html")
-    assert "Vigil" in response.text
-    assert "Add a site photo" in response.text
-    assert "Where your data lives" in response.text
-    assert 'id="upload"' in response.text
-    assert 'id="replace"' in response.text
-    assert 'id="command-trigger"' in response.text
-    assert 'id="theme-toggle"' in response.text
+    page = client.get("/app/")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert "Vigil" in page.text
+    assert "Add a site photo" in page.text
+    assert "Policy library" in page.text
+    assert 'id="upload"' in page.text
+    assert 'id="replace"' in page.text
+    assert 'id="theme-toggle"' in page.text
+    assert 'id="ingest-dialog"' in page.text
+    assert 'id="api-key"' in page.text
+    assert 'id="view-system"' not in page.text
+    assert 'class="app-statusbar"' not in page.text
+    assert "Where your data lives" not in page.text
 
 
 def test_root_redirects_to_app(client: TestClient) -> None:

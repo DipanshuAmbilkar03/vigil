@@ -29,15 +29,15 @@ claim cites a verified policy clause.
   health/readiness probes, SQLAlchemy audit trail, Docker Compose with Postgres +
   pgvector, and a GHCR release workflow that builds, smoke-tests, and publishes
   the container. Both SQLite/memory and Postgres/pgvector profiles run in CI;
-  **89 tests**, clean `ruff`/`mypy`.
-- Built a responsive four-view safety-operations console served by FastAPI
-  itself — a persistent sidebar, command menu (**Ctrl/Cmd K**), light/dark
-  theme, and runtime status bar around a guided frame check, searchable incident
-  log with persisted human review, policy library with hybrid-search inspection
-  and ingestion, and a live System view. Tabler components are vendored so the
-  page needs no CDN or JS build. The whole stack runs offline with a
-  deterministic responder and hash embeddings, and switches to
-  OpenAI/Anthropic + pgvector through environment variables.
+  **90 tests**, clean `ruff`/`mypy`.
+- Built a responsive three-view safety-operations console served by FastAPI
+  itself — a persistent sidebar and light/dark theme around a frame check,
+  searchable incident log with persisted human review, and policy library with
+  hybrid-search inspection and ingestion. Reviewer-facing screens stay free of
+  backend and storage chrome; Tabler components are vendored so the page needs
+  no CDN or JS build. The whole stack runs offline with a deterministic responder
+  and hash embeddings, and switches to OpenAI/Anthropic + pgvector through
+  environment variables.
 
 ## Tech keywords
 
@@ -77,7 +77,7 @@ claiming production readiness.
 | MRR | 0.93 (0.90 without) |
 | Grounding / citation accuracy | 1.00 / 1.00 |
 | Severity-floor violations | 0 |
-| Tests | 89 |
+| Tests | 90 |
 | Dataset | 2,801 images, 10 classes, CC BY 4.0 |
 
 ## What I would build next

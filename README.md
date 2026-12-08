@@ -50,7 +50,7 @@ production profiles differ only in their adapters.
 ```mermaid
 flowchart TB
     subgraph Clients["Clients"]
-        UI["Safety console<br/>Frame check · Incidents · Policy library · System"]
+        UI["Safety console<br/>Frame check · Incidents · Policy library"]
         EDGE["Edge box / API client<br/>recorded observations"]
         CLI["CLI + eval suite"]
     end
@@ -170,18 +170,17 @@ uv run vigil serve
 Open **<http://localhost:8000/app/>**. The console is a static page served by
 FastAPI itself — no second process and no JS build. It uses a vendored copy of
 [Tabler](https://github.com/tabler/tabler) (MIT) for its base components, so the
-page works offline. The workspace has a persistent sidebar, a command menu
-(**Ctrl/Cmd K**), a light/dark theme, a runtime status bar, and four views: a
-guided three-step check, the incident log, the policy library, and a
-storage/privacy explainer.
+page works offline. The workspace is a persistent sidebar and three views: a
+frame check, the incident log, and the policy library. A light/dark theme is
+available from the sidebar.
 
-No image handy? Click **Try a sample photo**, or open
+No image handy? Click **Use sample**, or open
 **<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
 
-- **Frame check.** Drop one or more frames, watch the queue, and inspect
-  detections overlaid on the image. Reports show severity, required actions, the
+- **Frame check.** Drop one or more photos, watch the queue, and inspect
+  detections overlaid on the image. Findings show severity, required actions, the
   verbatim policy quote, and whether the grounding check passed. Sessions export
-  to Markdown. The frame stays pinned beside the findings on desktop.
+  to Markdown. The photo stays pinned beside the findings on desktop.
 - **Incidents.** Search and filter the persisted audit trail by severity,
   hazard, or review state; open a report and record `approved`, `rejected`, or
   `escalated` with a reviewer name and note. Approved and rejected reports leave
@@ -189,19 +188,17 @@ No image handy? Click **Try a sample photo**, or open
 - **Policy library.** Search the hybrid retrieval layer directly, inspect the
   BM25/vector scores, and ingest new `.md`, `.txt`, or `.pdf` policies. New
   clauses become citable immediately.
-- **System.** The same page explains the pipeline and shows the live storage
-  paths read from `/health`, so nobody has to guess where a report or an index
-  lives.
 
-![Vigil console: a site frame with PPE detections overlaid, next to three cited incident reports with severity and grounding state](docs/demo.png)
+![Vigil console: a site frame with PPE detections overlaid, next to three cited incident findings with severity and verification state](docs/demo.png)
 
 That is the whole loop in one console: pixels → boxes → relational rules →
 retrieval → severity floor → verified citations → human review.
 
-The runtime status pill in the header reports the active reasoning, embedding,
-vector, and detector backends. The default is the offline deterministic responder
-— no external model request is made. Set `VIGIL_LLM_BACKEND` plus the relevant
-API key to move reasoning to OpenAI or Anthropic.
+Runtime details stay out of the safety workflow; the console shows only the
+policy count and the incident state a reviewer needs. The default remains the
+offline deterministic responder — no external model request is made. Set
+`VIGIL_LLM_BACKEND` plus the relevant API key to move reasoning to OpenAI or
+Anthropic. `/health` still reports the active backends for operators.
 
 ### Where data lives
 
@@ -218,7 +215,7 @@ The SQLite database has three tables: `events` (the structured observation),
 counts from those tables; `/reports` and `/reports/{id}` read the audit trail.
 The policy index is rebuilt by `vigil ingest`, or on container boot when the
 store is empty. `GET /health` returns `database_location`, `vector_location`, and
-`policies_location`, which is what the **System** page displays.
+`policies_location` for operators who need to inspect the running service.
 
 Inspect the local database directly:
 
@@ -231,9 +228,9 @@ sqlite3 vigil.db 'select event_id, hazard, captured_at from reports order by cap
 A 60-second recording plan, with the exact numbers to quote, is in
 [`docs/demo-script.md`](docs/demo-script.md).
 
-If the server sets `VIGIL_API_KEY`, open **API key** in the page header and
-paste the token. It is kept in `sessionStorage` for that tab only; the local
-console needs no key.
+If the server sets `VIGIL_API_KEY`, open **API access** in the sidebar and paste
+the token. It is kept in `sessionStorage` for that tab only; the local console
+needs no key.
 
 > Legacy `/demo` URLs redirect (308) to `/app`, preserving the query string.
 

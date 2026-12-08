@@ -9,12 +9,6 @@ const HAZARDS = {
 };
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
-const SEVERITY_COLORS = {
-  critical: "#ef4444",
-  high: "#f97316",
-  medium: "#eab308",
-  low: "#22c55e",
-};
 const DETECTION_COLORS = {
   person: "#60a5fa",
   helmet: "#34d399",
@@ -26,13 +20,11 @@ const API_KEY_STORAGE = "vigil-api-key";
 const REVIEWER_STORAGE = "vigil-reviewer";
 
 const state = {
-  health: null,
   stats: null,
   reports: [],
-  reportDetail: null,
   view: "analyze",
   filters: { query: "", severity: "", hazard: "", needsReview: false },
-  session: { frames: [], activeId: null, running: false, showAll: false, seq: 0, reviewed: false },
+  session: { frames: [], activeId: null, running: false, showAll: false, seq: 0 },
   policy: { query: "", loaded: false, token: 0, body: null },
 };
 
@@ -49,10 +41,6 @@ const append = (parent, ...children) => {
   }
   return parent;
 };
-
-function clear(node) {
-  node.replaceChildren();
-}
 
 /**
  * Render light inline markup from policy text without trusting it as HTML.
@@ -75,6 +63,16 @@ function plural(count, singular, pluralForm = `${singular}s`) {
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
+function sourceLabel(value) {
+  const base = String(value || "policy")
+    .split("/")
+    .pop()
+    .replace(/\.(md|txt|pdf)$/i, "")
+    .replace(/[-_]+/g, " ")
+    .trim();
+  return base.replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 function formatTimestamp(value) {
   if (!value) return "—";
   const date = new Date(value);
@@ -87,12 +85,6 @@ function formatShortDate(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
-}
-
-function prettyModel(model) {
-  if (!model) return "unknown model";
-  if (model === "fake-policy-responder") return "offline policy responder";
-  return model;
 }
 
 function percent(value) {
@@ -163,9 +155,9 @@ async function api(path, options = {}) {
 
   if (!response.ok) {
     if (response.status === 401) {
-      const details = document.querySelector(".api-menu");
-      if (details) details.open = true;
-      throw new Error("This deployment requires an API key. Open “API key” in the header.");
+      const dialog = $("api-key-dialog");
+      if (dialog && !dialog.open) dialog.showModal();
+      throw new Error("This deployment requires an API key. Open API access in the sidebar.");
     }
     const detail = body && typeof body === "object" ? body.detail : null;
     const message =
@@ -181,141 +173,21 @@ async function api(path, options = {}) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Health and runtime status                                                   */
+/* Policy health                                                              */
 /* -------------------------------------------------------------------------- */
 
-function statusRow(label, value, className = "") {
-  const row = el("div", "status-row");
-  const dt = el("dt", null, label);
-  const dd = el("dd", className, value);
-  row.append(dt, dd);
-  return row;
-}
-
-function modeLabelText(health) {
-  const offline = (health.llm_backend || "unknown") === "fake";
-  if (offline) {
-    return window.matchMedia("(max-width: 600px)").matches ? "Offline" : "Offline responder";
-  }
-  const backend = health.llm_backend || "unknown";
-  const model = health.llm_model || "";
-  return window.matchMedia("(max-width: 600px)").matches ? backend : `${backend} · ${model}`;
-}
-
 function renderHealth(health) {
-  const backend = health.llm_backend || "unknown";
-  const offline = backend === "fake";
-  const model = health.llm_model || "";
-  const modeLabel = $("mode-label");
-  const modePill = $("mode-pill");
-
-  modePill.classList.toggle("hosted", !offline);
-  modePill.classList.remove("error");
-  modeLabel.textContent = modeLabelText(health);
-  modePill.title = offline
-    ? "Deterministic policy responder — no external LLM calls"
-    : `Hosted model: ${backend} · ${model}`;
-
-  $("policy-chunks").textContent = String(health.chunks ?? "—");
-  $("app-version").textContent = health.version ? `Vigil v${health.version}` : "Vigil";
-
-  const databaseBackend = health.database_backend || "sqlite";
-  const databaseLabel =
-    databaseBackend === "sqlite" ? "SQLite file" : databaseBackend === "postgresql" ? "PostgreSQL" : databaseBackend;
-  const vectorLabel =
-    health.vector_backend === "pgvector" ? "PostgreSQL + pgvector" : "Local JSON index";
-
-  $("help-db").textContent = databaseLabel;
-  $("help-db-path").textContent = health.database_location || "vigil.db";
-  $("help-vector").textContent = vectorLabel;
-  $("help-vector-path").textContent = health.vector_location || "data/vector_store.json";
-  $("help-policies").textContent = health.policies_location || "data/policies";
-
-  // Sidebar runtime summary.
-  $("sidebar-mode").textContent = offline ? "Offline" : backend;
-  $("sidebar-dot").classList.toggle("hosted", !offline);
-  $("sidebar-dot").classList.remove("error");
-  $("sidebar-db").textContent = databaseBackend === "sqlite" ? "SQLite" : "Postgres";
-  $("sidebar-vector").textContent = health.vector_backend === "pgvector" ? "pgvector" : "JSON index";
-
-  // Bottom status bar.
-  $("status-api").classList.remove("is-error");
-  $("status-db").textContent = databaseBackend === "sqlite" ? "SQLite" : "PostgreSQL";
-  $("status-vector").textContent = health.vector_backend === "pgvector" ? "pgvector" : "JSON index";
-  $("status-detector").textContent = health.vision
-    ? health.detector_model || "Detector ready"
-    : "No detector";
-  $("status-detector").title = health.vision ? "Local detector ready" : "Vision extras are not installed";
-  $("status-mode").textContent = offline ? "Offline" : "Hosted LLM";
-  $("status-version").textContent = health.version ? `v${health.version}` : "Vigil";
-
-  const statusBody = $("status-body");
-  clear(statusBody);
-  const grid = el("dl", "status-grid");
-  append(
-    grid,
-    statusRow("Reasoning", offline ? "Offline policy responder" : `${backend} · ${model}`, offline ? "off" : "good"),
-    statusRow("External model calls", offline ? "None" : "Enabled", offline ? "off" : "good"),
-    statusRow(
-      "Embeddings",
-      health.embedding_backend === "hash"
-        ? "hash (local)"
-        : `${health.embedding_backend} · ${health.embedding_model || ""}`,
-    ),
-    statusRow("Incident database", `${databaseLabel} · ${health.database_location || "vigil.db"}`),
-    statusRow("Policy index", `${vectorLabel} · ${health.vector_location || "data/vector_store.json"}`),
-    statusRow("Policy files", health.policies_location || "data/policies"),
-    statusRow("Policy clauses", String(health.chunks ?? "—")),
-    statusRow(
-      "Detector",
-      health.vision ? `${health.detector_model || "YOLO"} · ready` : "not installed",
-      health.vision ? "good" : "",
-    ),
-    statusRow("Orchestration", health.langgraph ? "LangGraph" : "sequential runner"),
-    statusRow("Environment", health.env || "—"),
-    statusRow("Version", health.version || "—"),
-  );
-  statusBody.append(grid);
-
-  const foot = $("status-foot");
-  if (foot) {
-    clear(foot);
-    if (offline) {
-      foot.append(
-        "Offline mode is a deterministic responder — it makes no external model requests. Set ",
-        el("code", null, "VIGIL_LLM_BACKEND"),
-        " to ",
-        el("code", null, "openai"),
-        " or ",
-        el("code", null, "anthropic"),
-        " to use a hosted model.",
-      );
-    } else {
-      foot.append(
-        `Hosted reasoning is enabled with ${backend} (${model}). Calls leave this process and are billed by the provider.`,
-      );
-    }
-  }
+  const chunks = $("policy-chunks");
+  if (chunks) chunks.textContent = String(health.chunks ?? "—");
 }
 
 async function loadHealth() {
   try {
     const health = await api("/health");
-    state.health = health;
     renderHealth(health);
   } catch (error) {
-    const modePill = $("mode-pill");
-    modePill.classList.remove("hosted");
-    modePill.classList.add("error");
-    $("mode-label").textContent = "API unavailable";
-    $("policy-chunks").textContent = "—";
-    $("status-api").classList.add("is-error");
-    $("status-mode").textContent = "Unavailable";
-    $("sidebar-mode").textContent = "Unavailable";
-    $("sidebar-dot").classList.add("error");
-    for (const id of ["help-db", "help-db-path", "help-vector", "help-vector-path", "help-policies"]) {
-      $(id).textContent = "unavailable";
-    }
+    const chunks = $("policy-chunks");
+    if (chunks) chunks.textContent = "—";
     console.error(error);
   }
 }
@@ -324,54 +196,36 @@ async function loadHealth() {
 /* Statistics and review badge                                                 */
 /* -------------------------------------------------------------------------- */
 
-function statCard(label, value, sub, className = "") {
-  const card = el("div", `stat-card ${className}`.trim());
-  card.append(el("div", "stat-label", label), el("div", "stat-value", value), el("div", "stat-sub", sub));
-  return card;
-}
-
 function renderStats() {
   const stats = state.stats;
-  const grid = $("stats-grid");
-  if (!grid) return;
+  const summary = $("incident-summary");
+  const badge = $("review-badge");
 
   if (!stats) {
-    grid.replaceChildren(
-      statCard("Reports", "—", "Waiting for the API"),
-      statCard("Grounded", "—", "Citation verification"),
-      statCard("Review queue", "—", "Human decisions"),
-      statCard("High / critical", "—", "Severity mix"),
-    );
-    const status = $("status-reports");
-    if (status) status.textContent = "— reports";
+    if (summary) summary.textContent = "Loading incidents…";
+    if (badge) badge.hidden = true;
     return;
   }
 
+  const reports = Number(stats.reports || 0);
+  const pending = Number(stats.needs_review || 0);
   const bySeverity = stats.by_severity || {};
   const highCritical = (bySeverity.high || 0) + (bySeverity.critical || 0);
-  const rate = Number(stats.grounded_rate || 0);
-  grid.replaceChildren(
-    statCard("Reports", String(stats.reports ?? 0), "All recorded incidents"),
-    statCard("Grounded", percent(rate), `${stats.grounded ?? 0} with verified citations`, "good"),
-    statCard(
-      "Review queue",
-      String(stats.needs_review ?? 0),
-      stats.needs_review ? "Awaiting a human decision" : "Nothing waiting",
-      stats.needs_review ? "warn" : "",
-    ),
-    statCard("High / critical", String(highCritical), "Raised severity incidents", "bad"),
-  );
 
-  const badge = $("review-badge");
-  if (badge) {
-    const pending = Number(stats.needs_review || 0);
-    badge.textContent = String(pending);
-    badge.hidden = pending === 0;
+  if (summary) {
+    if (!reports) {
+      summary.textContent = "No incidents recorded yet.";
+    } else {
+      const parts = [plural(reports, "incident")];
+      if (pending) parts.push(`${pending} need review`);
+      if (highCritical) parts.push(`${highCritical} high or critical`);
+      summary.textContent = parts.join(" · ");
+    }
   }
 
-  const reportsStatus = $("status-reports");
-  if (reportsStatus) {
-    reportsStatus.textContent = `${stats.reports ?? 0} reports`;
+  if (badge) {
+    badge.textContent = String(pending);
+    badge.hidden = pending === 0;
   }
 }
 
@@ -389,18 +243,11 @@ async function loadStats() {
 /* Navigation                                                                  */
 /* -------------------------------------------------------------------------- */
 
-const VIEWS = ["analyze", "reports", "policies", "system"];
+const VIEWS = ["analyze", "reports", "policies"];
 const VIEW_TITLES = {
   analyze: "Vigil — Frame check",
   reports: "Vigil — Incidents",
   policies: "Vigil — Policy library",
-  system: "Vigil — System",
-};
-const VIEW_LABELS = {
-  analyze: "Frame check",
-  reports: "Incidents",
-  policies: "Policy library",
-  system: "System",
 };
 
 function readView() {
@@ -416,21 +263,6 @@ function setSidebar(open) {
   if (backdrop) backdrop.hidden = !open;
 }
 
-function updateSteps() {
-  const frames = state.session.frames;
-  const done = framesWithResults();
-  const hasFrames = frames.length > 0;
-  const mark = (id, current, complete) => {
-    const node = $(id);
-    if (!node) return;
-    node.classList.toggle("is-current", Boolean(current));
-    node.classList.toggle("is-done", Boolean(complete));
-  };
-  mark("step-upload", !hasFrames, hasFrames);
-  mark("step-review", hasFrames && done.length === 0, done.length > 0);
-  mark("step-followup", done.length > 0 && !state.session.reviewed, state.session.reviewed);
-}
-
 function showView(view) {
   state.view = view;
   for (const name of VIEWS) {
@@ -443,10 +275,8 @@ function showView(view) {
     if (active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
-  $("topbar-view").textContent = VIEW_LABELS[view] || VIEW_LABELS.analyze;
   document.title = VIEW_TITLES[view] || VIEW_TITLES.analyze;
   setSidebar(false);
-  updateSteps();
   window.scrollTo({ top: 0, behavior: "auto" });
 
   if (view === "reports") {
@@ -469,7 +299,7 @@ function navigate(view) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Analyze: frame session                                                      */
+/* Analyze: photo session                                                      */
 /* -------------------------------------------------------------------------- */
 
 function framesWithResults() {
@@ -511,18 +341,17 @@ function renderSessionStatus() {
 
   if (running) {
     const index = frames.indexOf(running) + 1;
-    setStatus(`Analyzing frame ${index} of ${frames.length} · ${running.name}`);
+    setStatus(`Analyzing photo ${index} of ${frames.length} · ${running.name}`);
     return;
   }
 
   if (queued.length) {
-    setStatus(`${plural(queued.length, "frame")} queued`);
+    setStatus(`${plural(queued.length, "photo")} queued`);
     return;
   }
 
   const reports = done.reduce((total, frame) => total + (frame.result?.reports?.length || 0), 0);
-  const elapsed = done.reduce((total, frame) => total + (frame.ms || 0), 0);
-  const base = `${plural(done.length, "frame")} analyzed · ${plural(reports, "report")} · ${elapsed} ms`;
+  const base = `${plural(done.length, "photo")} analyzed · ${plural(reports, "finding")}`;
   if (failed.length) {
     setStatus(`${base} · ${failed.length} failed`, true);
   } else {
@@ -530,8 +359,34 @@ function renderSessionStatus() {
   }
 }
 
+const DETECTION_LABELS = {
+  person: "Person",
+  helmet: "Helmet",
+  hardhat: "Helmet",
+  "hard hat": "Helmet",
+  vest: "Hi-vis vest",
+  "safety vest": "Hi-vis vest",
+  "no-hardhat": "No head protection",
+  "no-helmet": "No head protection",
+  "no-safety vest": "No hi-vis vest",
+  "no-vest": "No hi-vis vest",
+};
+
+const NEGATIVE_DETECTIONS = new Set([
+  "no-hardhat",
+  "no-helmet",
+  "no-safety vest",
+  "no-vest",
+]);
+
+function detectionName(label) {
+  return DETECTION_LABELS[label] || label.replace(/[-_]/g, " ");
+}
+
 function labelColor(label) {
-  if (label.startsWith("no-") || label.includes("violation")) return DETECTION_COLORS.negative;
+  if (NEGATIVE_DETECTIONS.has(label) || label.includes("violation")) {
+    return DETECTION_COLORS.negative;
+  }
   return DETECTION_COLORS[label] || DETECTION_COLORS.other;
 }
 
@@ -573,7 +428,9 @@ function drawBoxes() {
 
   const area = (detection) =>
     (detection.bbox[2] - detection.bbox[0]) * (detection.bbox[3] - detection.bbox[1]);
-  const ordered = [...result.detections].sort((a, b) => area(b) - area(a));
+  const ordered = [...result.detections]
+    .filter((detection) => DETECTION_LABELS[detection.label])
+    .sort((a, b) => area(b) - area(a));
 
   for (const detection of ordered) {
     const [x1, y1, x2, y2] = detection.bbox;
@@ -582,39 +439,44 @@ function drawBoxes() {
     const w = (x2 - x1) * rect.width;
     const h = (y2 - y1) * rect.height;
     const color = labelColor(detection.label);
-    const dashed = detection.label.startsWith("no-");
+    const dashed = NEGATIVE_DETECTIONS.has(detection.label);
 
     ctx.strokeStyle = color;
-    ctx.lineWidth = dashed ? 1.5 : 2;
+    ctx.lineWidth = detection.label === "person" ? 2 : 1.5;
     ctx.setLineDash(dashed ? [5, 4] : []);
     ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([]);
   }
 
   const placed = [];
-  ctx.font = "600 11px ui-monospace, Menlo, monospace";
+  const labelSize = rect.width < 420 ? 10 : 11;
+  const labelHeight = labelSize + 8;
+  ctx.font = `600 ${labelSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
   for (const detection of ordered) {
+    if (detection.label !== "person" && !NEGATIVE_DETECTIONS.has(detection.label)) continue;
+
     const color = labelColor(detection.label);
-    const text = `${detection.label} ${Math.round(detection.confidence * 100)}%`;
-    const width = ctx.measureText(text).width + 10;
-    const height = 16;
-    const x = Math.min(detection.bbox[0] * rect.width, rect.width - width);
+    const confidence = Math.round(detection.confidence * 100);
+    const text =
+      detection.label === "person"
+        ? `${detectionName(detection.label)} ${confidence}%`
+        : `${detectionName(detection.label)} · ${confidence}%`;
+    const width = ctx.measureText(text).width + 12;
+    const x = Math.max(0, Math.min(detection.bbox[0] * rect.width, rect.width - width));
     const boxTop = detection.bbox[1] * rect.height;
     const top = placeLabel(
       placed,
       x,
-      boxTop > height + 1 ? boxTop - height - 1 : boxTop + 1,
+      boxTop > labelHeight + 1 ? boxTop - labelHeight - 1 : boxTop + 1,
       width,
-      height,
+      labelHeight,
       rect,
     );
 
-    ctx.globalAlpha = 0.92;
     ctx.fillStyle = color;
-    ctx.fillRect(x, top, width, height);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = "#0b0d10";
-    ctx.fillText(text, x + 5, top + 12);
+    ctx.fillRect(x, top, width, labelHeight);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(text, x + 6, top + labelSize + 2);
   }
 }
 
@@ -625,30 +487,26 @@ function renderDetectionSummary(detections) {
     return;
   }
 
-  const counts = { person: 0, helmet: 0, vest: 0, negative: 0, other: 0 };
+  const counts = { person: 0, helmet: 0, vest: 0, negative: 0 };
   for (const detection of detections) {
-    if (detection.label in counts) counts[detection.label] += 1;
-    else if (detection.label.startsWith("no-")) counts.negative += 1;
-    else counts.other += 1;
+    if (detection.label === "person") counts.person += 1;
+    else if (detection.label === "helmet" || detection.label === "hardhat" || detection.label === "hard hat") {
+      counts.helmet += 1;
+    } else if (detection.label === "vest" || detection.label === "safety vest") {
+      counts.vest += 1;
+    } else if (NEGATIVE_DETECTIONS.has(detection.label)) {
+      counts.negative += 1;
+    }
   }
 
-  node.replaceChildren();
-  const entries = [
-    ["person", "person", DETECTION_COLORS.person],
-    ["helmet", "helmet", DETECTION_COLORS.helmet],
-    ["vest", "vest", DETECTION_COLORS.vest],
-    ["negative", "negative PPE", DETECTION_COLORS.negative],
-    ["other", "other", DETECTION_COLORS.other],
-  ];
-  for (const [key, label, color] of entries) {
-    if (!counts[key]) continue;
-    const chip = el("span", "det-chip");
-    const dot = el("i");
-    dot.style.setProperty("--dot", color);
-    chip.append(dot, el("span", null, `${counts[key]} ${label}`));
-    node.append(chip);
-  }
-  node.hidden = false;
+  const parts = [];
+  if (counts.person) parts.push(plural(counts.person, "person", "people"));
+  if (counts.helmet) parts.push(plural(counts.helmet, "helmet"));
+  if (counts.vest) parts.push(plural(counts.vest, "hi-vis vest"));
+  if (counts.negative) parts.push(`${counts.negative} PPE ${counts.negative === 1 ? "issue" : "issues"}`);
+
+  node.hidden = parts.length === 0;
+  node.textContent = parts.join(" · ");
 }
 
 function renderActiveFrame() {
@@ -657,14 +515,12 @@ function renderActiveFrame() {
   const wrap = $("preview-wrap");
   const drop = $("drop");
   const frameMeta = $("frame-meta");
-  const detections = $("detections");
 
   if (!frame) {
     wrap.hidden = true;
     drop.hidden = false;
     preview.removeAttribute("src");
     frameMeta.textContent = "";
-    detections.textContent = "";
     $("detection-summary").hidden = true;
     clearOverlay();
     return;
@@ -685,17 +541,11 @@ function renderActiveFrame() {
     : frame.name;
 
   if (!result) {
-    detections.textContent =
-      frame.status === "error" ? "analysis failed" : frame.status === "running" ? "analyzing…" : "queued";
     $("detection-summary").hidden = true;
     clearOverlay();
     return;
   }
 
-  detections.textContent = `${plural(result.detections.length, "detection")} · ${plural(
-    result.events.length,
-    "rule event",
-  )} · ${frame.ms} ms`;
   renderDetectionSummary(result.detections);
   drawBoxes();
 }
@@ -709,7 +559,13 @@ function renderQueue() {
   for (const frame of frames) {
     const button = el("button", `thumb ${frame.status}${frame.id === state.session.activeId ? " active" : ""}`);
     button.type = "button";
-    button.title = `${frame.name} — ${frame.status}`;
+    const statusLabel = {
+      queued: "Queued",
+      running: "Analyzing",
+      done: "Analyzed",
+      error: "Could not analyze",
+    }[frame.status] || frame.status;
+    button.title = `${frame.name} — ${statusLabel}`;
     button.setAttribute("aria-label", `Show ${frame.name}`);
     button.setAttribute("aria-pressed", frame.id === state.session.activeId ? "true" : "false");
     const image = el("img");
@@ -737,22 +593,6 @@ function severitySummary(reports) {
   return counts;
 }
 
-function renderSeverityStrip(reports) {
-  const strip = $("session-severity");
-  strip.replaceChildren();
-  const counts = severitySummary(reports);
-  const ordered = ["critical", "high", "medium", "low"];
-  for (const severity of ordered) {
-    if (!counts[severity]) continue;
-    const chip = el("span", "sev-count");
-    const dot = el("i");
-    dot.style.setProperty("--sev", SEVERITY_COLORS[severity]);
-    chip.append(dot, el("span", null, `${counts[severity]} ${severity}`));
-    strip.append(chip);
-  }
-  strip.hidden = reports.length === 0;
-}
-
 function scopedReports() {
   const frames = framesWithResults();
   const active = activeFrame();
@@ -774,27 +614,35 @@ function renderSessionReports() {
   const exportButton = $("export-session");
 
   scopeToggle.hidden = frames.length < 2;
-  scopeToggle.textContent = state.session.showAll ? "Show current frame" : "Show all frames";
+  scopeToggle.textContent = state.session.showAll ? "Show current photo" : "Show all photos";
   scopeToggle.classList.toggle("active", state.session.showAll);
   exportButton.disabled = done.length === 0;
 
-  summary.textContent = frames.length
-    ? `${plural(reports.length, "report")} · ${done.length}/${frames.length} frames`
-    : "";
+  if (frames.length) {
+    const counts = severitySummary(reports);
+    const parts = [];
+    for (const severity of ["critical", "high", "medium", "low"]) {
+      if (counts[severity]) parts.push(`${counts[severity]} ${severity}`);
+    }
+    if (!parts.length) parts.push("No findings");
+    if (frames.length > 1) parts.push(`${done.length}/${frames.length} photos`);
+    summary.textContent = parts.join(" · ");
+  } else {
+    summary.textContent = "";
+  }
 
-  renderSeverityStrip(reports);
   container.replaceChildren();
 
   if (!frames.length) {
     const empty = el("div", "empty-state");
     const icon = el("div", "empty-icon");
     icon.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7 3h7l4 4v14H7z" stroke-linejoin="round"/><path d="M14 3v4h4M10 12h5M10 16h5" stroke-linecap="round"/></svg>';
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#i-camera"></use></svg>';
     append(
       empty,
       icon,
-      el("p", null, "Analyze a frame to generate cited incident reports."),
-      el("p", "muted", "Detections, rule events, policy citations, and verification appear here."),
+      el("h3", null, "No findings yet"),
+      el("p", null, "Add a site photo to see hazards, severity, and the policy behind each finding."),
     );
     container.append(empty);
     return;
@@ -802,19 +650,21 @@ function renderSessionReports() {
 
   if (!scoped.length) {
     const active = activeFrame();
-    let message = "No hazards found in this frame.";
-    let detail = "The frame was analyzed and every applicable rule passed.";
+    let message = "No hazards found in this photo.";
+    let detail = "The photo was checked and every applicable rule passed.";
     if (!done.length) {
-      message = "Analyzing the frame…";
-      detail = "YOLO is detecting objects, then the policy agent assesses each rule event.";
+      message = "Analyzing the photo…";
+      detail = "Hazards are checked against the safety rules and cited policy.";
     } else if (active?.status === "error") {
-      message = "This frame could not be analyzed.";
+      message = "This photo could not be analyzed.";
       detail = active.error || "Try another image.";
     } else if (frames.length > 1) {
-      message = "No reports for the current frame.";
-      detail = "Use “Show all frames” to see reports from the rest of the session.";
+      message = "No findings for the current photo.";
+      detail = "Use “Show all photos” to see findings from the rest of the session.";
     }
-    container.append(append(el("div", "empty-state"), el("p", null, message), el("p", "muted", detail)));
+    container.append(
+      append(el("div", "empty-state"), el("h3", null, message), el("p", null, detail)),
+    );
     return;
   }
 
@@ -831,15 +681,13 @@ function reportCard(report) {
     el("span", `chip ${report.severity}`, report.severity),
     el("h3", null, report.hazard_label || HAZARDS[report.hazard] || report.hazard),
   );
-  if (report.grounded) top.append(el("span", "badge grounded", "grounded"));
-  if (report.needs_human_review) top.append(el("span", "badge review", "needs review"));
+  if (report.needs_human_review) top.append(el("span", "badge review", "Needs review"));
 
   const meta = el("div", "meta-row");
   meta.append(
     el("span", null, report.frame_ref),
-    el("span", null, `conf ${percent(report.confidence)}`),
-    el("span", null, `${report.latency_ms} ms`),
-    el("span", null, prettyModel(report.model)),
+    el("span", null, `${percent(report.confidence)} confidence`),
+    el("span", report.grounded ? "verified" : "unverified", report.grounded ? "Policy verified" : "Not verified"),
   );
 
   card.append(top, el("p", "summary", report.summary), meta);
@@ -893,7 +741,6 @@ function refreshAnalyze() {
   renderActiveFrame();
   renderSessionReports();
   renderSessionStatus();
-  updateSteps();
 }
 
 function addFiles(fileList) {
@@ -981,14 +828,14 @@ async function runQueue() {
 async function loadSample() {
   const button = $("sample");
   button.disabled = true;
-  setStatus("Loading the sample frame…");
+  setStatus("Loading the sample photo…");
   try {
     const response = await fetch("site-two-workers.jpg", { cache: "no-store" });
-    if (!response.ok) throw new Error(`sample frame unavailable (${response.status})`);
+    if (!response.ok) throw new Error(`sample photo unavailable (${response.status})`);
     const blob = await response.blob();
     addFiles([new File([blob], "site-two-workers.jpg", { type: blob.type || "image/jpeg" })]);
   } catch (error) {
-    setStatus(error.message || "Could not load the sample frame.", true);
+    setStatus(error.message || "Could not load the sample photo.", true);
   } finally {
     button.disabled = false;
   }
@@ -1003,7 +850,6 @@ function clearSession() {
   state.session.activeId = null;
   state.session.showAll = false;
   state.session.running = false;
-  state.session.reviewed = false;
   $("drop").hidden = false;
   $("file").value = "";
   $("scope-toggle").hidden = true;
@@ -1119,15 +965,17 @@ function renderReportList() {
   const list = $("report-list");
   const filtered = filteredReports();
   $("log-count").textContent = state.reports.length
-    ? `${filtered.length} of ${state.reports.length} reports`
+    ? filtered.length === state.reports.length
+      ? plural(state.reports.length, "incident")
+      : `${filtered.length} of ${state.reports.length} shown`
     : "";
 
   if (!filtered.length) {
     list.replaceChildren(
       logEmpty(
         state.reports.length
-          ? "No reports match these filters."
-          : "No reports yet. Analyze a frame to create the first audit entry.",
+          ? "No incidents match these filters."
+          : "No incidents yet. Check a photo to create the first record.",
       ),
     );
     return;
@@ -1141,10 +989,10 @@ function renderReportList() {
     );
     row.tabIndex = 0;
     row.setAttribute("role", "button");
-    row.setAttribute("aria-label", `Open ${report.hazard_label} report`);
+    row.setAttribute("aria-label", `Open ${report.hazard_label} incident`);
 
     const severity = el("div", "log-sev");
-    severity.append(el("span", `chip ${report.severity}`, report.severity));
+    severity.append(el("span", `sev-text ${report.severity}`, report.severity));
 
     const main = el("div", "log-main");
     const meta = el("div", "log-meta");
@@ -1157,16 +1005,11 @@ function renderReportList() {
     main.append(el("h3", null, report.hazard_label), el("p", null, report.summary), meta);
 
     const confidence = el("div", "log-conf");
-    const bar = el("div", "conf-bar");
-    const fill = el("i");
-    fill.style.width = `${Math.round((report.confidence || 0) * 100)}%`;
-    bar.append(fill);
-    confidence.append(bar, el("span", null, percent(report.confidence)));
+    confidence.append(el("span", null, percent(report.confidence)));
 
-    const badges = el("div", "log-badges");
-    if (report.grounded) badges.append(el("span", "badge grounded", "grounded"));
-    if (report.needs_human_review) badges.append(el("span", "badge review", "review"));
-    else badges.append(el("span", "badge", "logged"));
+    const status = el("div", "log-status");
+    if (report.needs_human_review) status.append(el("span", "log-state review", "Needs review"));
+    else status.append(el("span", "log-state logged", "Logged"));
 
     const open = () => openReport(report.event_id);
     row.addEventListener("click", open);
@@ -1177,7 +1020,7 @@ function renderReportList() {
       }
     });
 
-    row.append(severity, main, confidence, badges, el("span", "log-chevron", "›"));
+    row.append(severity, main, confidence, status, el("span", "log-chevron", "›"));
     list.append(row);
   }
 }
@@ -1205,9 +1048,7 @@ function buildDetailMeta(report) {
     ["Camera", report.camera_id],
     ["Captured", formatTimestamp(report.captured_at)],
     ["Confidence", percent(report.confidence)],
-    ["Agent latency", `${report.latency_ms} ms`],
-    ["Reasoning", prettyModel(report.model)],
-    ["Attempts", String(report.attempts)],
+    ["Policy check", report.grounded ? "Verified" : "Not verified"],
     ["Event ID", report.event_id],
   ];
   for (const [label, value] of entries) {
@@ -1222,7 +1063,7 @@ function buildCitations(report) {
   const section = el("section", "detail-section");
   section.append(el("h3", null, "Policy basis"));
   if (!report.citations?.length) {
-    section.append(el("p", "muted", "No verified citations returned for this report."));
+    section.append(el("p", "muted", "No verified citations for this incident."));
     return section;
   }
   for (const citation of report.citations) {
@@ -1298,8 +1139,6 @@ function buildReviewShell(report, reviews) {
         await api(`/reports/${encodeURIComponent(report.event_id)}/review?${params}`, {
           method: "POST",
         });
-        state.session.reviewed = true;
-        updateSteps();
         toast(`${pastTense} ${report.hazard_label}.`);
         await loadReports();
         await openReport(report.event_id, { keepOpen: true });
@@ -1322,12 +1161,8 @@ function buildReviewShell(report, reviews) {
 function renderReportDetail(body) {
   const { report, reviews = [] } = body;
   const chips = $("detail-chips");
-  chips.replaceChildren(
-    el("span", `chip ${report.severity}`, report.severity),
-    el("span", "badge", report.hazard_label),
-  );
-  if (report.grounded) chips.append(el("span", "badge grounded", "grounded"));
-  if (report.needs_human_review) chips.append(el("span", "badge review", "needs review"));
+  chips.replaceChildren(el("span", `chip ${report.severity}`, report.severity));
+  if (report.needs_human_review) chips.append(el("span", "badge review", "Needs review"));
 
   const container = $("detail-body");
   container.replaceChildren();
@@ -1364,7 +1199,7 @@ function renderReportDetail(body) {
       null,
       report.grounded
         ? "Every citation resolved to a retrieved clause and its quote was found verbatim."
-        : "This report is not fully grounded and is flagged for human review.",
+        : "This incident is not fully grounded and is flagged for human review.",
     ),
   );
   if (issues.length) {
@@ -1383,16 +1218,15 @@ async function openReport(eventId, { keepOpen = false } = {}) {
   if (!keepOpen) {
     $("detail-chips").replaceChildren();
     $("detail-body").replaceChildren(
-      append(el("div", "empty-state"), el("p", null, "Loading report…")),
+      append(el("div", "empty-state"), el("p", null, "Loading incident…")),
     );
   }
   try {
     const body = await api(`/reports/${encodeURIComponent(eventId)}`);
-    state.reportDetail = body;
     renderReportDetail(body);
   } catch (error) {
     $("detail-body").replaceChildren(
-      append(el("div", "empty-state"), el("p", null, error.message || "Could not load the report.")),
+      append(el("div", "empty-state"), el("p", null, error.message || "Could not load the incident.")),
     );
   }
 }
@@ -1403,8 +1237,8 @@ async function openReport(eventId, { keepOpen = false } = {}) {
 
 function policyEmpty(message, detail = "") {
   const node = el("div", "empty-state");
-  node.append(el("p", null, message));
-  if (detail) node.append(el("p", "muted", detail));
+  node.append(el("h3", null, message));
+  if (detail) node.append(el("p", null, detail));
   return node;
 }
 
@@ -1413,9 +1247,7 @@ function renderPolicyResults(body) {
   const container = $("policy-results");
   const chunks = body.chunks || [];
   container.classList.toggle("hide-scores", !$("show-scores").checked);
-  $("policy-meta").textContent = chunks.length
-    ? `${plural(chunks.length, "clause")} · ${body.backend}`
-    : body.backend || "";
+  $("policy-meta").textContent = chunks.length ? plural(chunks.length, "clause") : "";
   container.replaceChildren();
 
   if (!chunks.length) {
@@ -1436,7 +1268,7 @@ function renderPolicyResults(body) {
     card.append(clause);
 
     const meta = el("div", "clause-meta");
-    meta.append(el("span", null, chunk.source || "policy"));
+    meta.append(el("span", null, sourceLabel(chunk.source)));
     if (chunk.section_path) meta.append(el("span", null, chunk.section_path));
     if (chunk.bm25_score !== null && chunk.bm25_score !== undefined) {
       meta.append(el("span", "score-detail", `BM25 ${Number(chunk.bm25_score).toFixed(2)}`));
@@ -1512,14 +1344,11 @@ async function ingestPolicies(event) {
 
   try {
     const body = await api("/ingest", { method: "POST", body: form });
-    setHint(
-      result,
-      `${plural(body.files, "file")} · ${plural(body.chunks, "clause")} · ${body.backend}`,
-      "ok",
-    );
-    toast(`Indexed ${plural(body.chunks, "policy clause")}.`);
+    toast(`Indexed ${plural(body.chunks, "policy clause")} from ${plural(body.files, "file")}.`);
     input.value = "";
     $("ingest-replace").checked = false;
+    $("ingest-dialog")?.close();
+    setHint(result, "Markdown, plain text, or PDF. New clauses become citable immediately.");
     await loadHealth();
     if (state.policy.query) await runPolicySearch(state.policy.query);
   } catch (error) {
@@ -1599,195 +1428,6 @@ function setTheme(theme) {
 
 function toggleTheme() {
   setTheme(currentTheme() === "dark" ? "light" : "dark");
-}
-
-/* -------------------------------------------------------------------------- */
-/* Command menu                                                               */
-/* -------------------------------------------------------------------------- */
-
-const COMMAND_ITEMS = [
-  {
-    label: "Frame check",
-    hint: "Run a photo through the safety check",
-    icon: "#i-camera",
-    run: () => navigate("analyze"),
-  },
-  {
-    label: "Incidents",
-    hint: "Search the audit trail and review reports",
-    icon: "#i-clipboard-list",
-    run: () => navigate("reports"),
-  },
-  {
-    label: "Policy library",
-    hint: "Search the grounding corpus",
-    icon: "#i-book",
-    run: () => navigate("policies"),
-  },
-  {
-    label: "System",
-    hint: "Runtime, storage, and scope",
-    icon: "#i-settings",
-    run: () => navigate("system"),
-  },
-  {
-    label: "Analyze the sample photo",
-    hint: "Action — runs the bundled site frame",
-    icon: "#i-photo",
-    run: () => {
-      navigate("analyze");
-      loadSample();
-    },
-  },
-  {
-    label: "Refresh incidents",
-    hint: "Action — reload the audit trail",
-    icon: "#i-refresh",
-    run: () => {
-      navigate("reports");
-      loadReports();
-    },
-  },
-  {
-    label: "Toggle appearance",
-    hint: "Switch between light and dark",
-    icon: "#i-moon",
-    run: toggleTheme,
-  },
-  {
-    label: "Runtime details",
-    hint: "Backends, storage, and version",
-    icon: "#i-activity",
-    run: openStatus,
-  },
-  {
-    label: "Open API documentation",
-    hint: "Opens /docs in this tab",
-    icon: "#i-external",
-    run: () => window.location.assign("/docs"),
-  },
-];
-
-const commandState = { items: COMMAND_ITEMS, active: 0 };
-
-function commandMatches(query) {
-  const value = query.trim().toLowerCase();
-  if (!value) return COMMAND_ITEMS;
-  return COMMAND_ITEMS.filter((item) =>
-    `${item.label} ${item.hint}`.toLowerCase().includes(value),
-  );
-}
-
-function renderCommandMenu() {
-  const list = $("command-list");
-  if (!list) return;
-  list.replaceChildren();
-  const items = commandState.items;
-  if (!items.length) {
-    list.append(el("p", "command-empty", "No commands match that search."));
-    return;
-  }
-  commandState.active = Math.min(commandState.active, items.length - 1);
-  items.forEach((item, index) => {
-    const button = el("button", "command-item");
-    button.type = "button";
-    button.id = `command-item-${index}`;
-    button.setAttribute("role", "option");
-    button.setAttribute("aria-selected", String(index === commandState.active));
-    const icon = el("span", "command-icon");
-    icon.innerHTML = `<svg class="icon"><use href="${item.icon}"></use></svg>`;
-    const copy = el("span", "command-copy");
-    copy.append(el("strong", null, item.label), el("span", null, item.hint));
-    button.append(icon, copy);
-    button.classList.toggle("active", index === commandState.active);
-    button.addEventListener("mouseenter", () => {
-      commandState.active = index;
-      updateCommandActive();
-    });
-    button.addEventListener("click", () => runCommand(index));
-    list.append(button);
-  });
-  updateCommandActive();
-}
-
-function updateCommandActive() {
-  const list = $("command-list");
-  if (!list) return;
-  for (const item of $$(".command-item", list)) {
-    const active = Number(item.id.replace("command-item-", "")) === commandState.active;
-    item.classList.toggle("active", active);
-    item.setAttribute("aria-selected", String(active));
-  }
-  $("command-input")?.setAttribute("aria-activedescendant", `command-item-${commandState.active}`);
-}
-
-function openCommandMenu() {
-  const dialog = $("command-dialog");
-  if (!dialog || dialog.open) return;
-  const input = $("command-input");
-  if (input) input.value = "";
-  commandState.items = COMMAND_ITEMS;
-  commandState.active = 0;
-  renderCommandMenu();
-  dialog.showModal();
-  input?.focus();
-}
-
-function closeCommandMenu() {
-  const dialog = $("command-dialog");
-  if (dialog?.open) dialog.close();
-}
-
-function runCommand(index) {
-  const item = commandState.items[index];
-  if (!item) return;
-  closeCommandMenu();
-  item.run();
-}
-
-function wireCommandMenu() {
-  const trigger = $("command-trigger");
-  const input = $("command-input");
-  const dialog = $("command-dialog");
-  trigger?.addEventListener("click", openCommandMenu);
-  $("command-mobile")?.addEventListener("click", openCommandMenu);
-  input?.addEventListener("input", () => {
-    commandState.items = commandMatches(input.value);
-    commandState.active = 0;
-    renderCommandMenu();
-  });
-  input?.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      commandState.active = (commandState.active + 1) % Math.max(commandState.items.length, 1);
-      updateCommandActive();
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      commandState.active =
-        (commandState.active - 1 + Math.max(commandState.items.length, 1)) %
-        Math.max(commandState.items.length, 1);
-      updateCommandActive();
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      runCommand(commandState.active);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      closeCommandMenu();
-    }
-  });
-  dialog?.addEventListener("click", (event) => {
-    if (event.target === dialog) closeCommandMenu();
-  });
-  document.addEventListener("keydown", (event) => {
-    const key = event.key.toLowerCase();
-    if ((event.metaKey || event.ctrlKey) && key === "k") {
-      event.preventDefault();
-      if (dialog?.open) closeCommandMenu();
-      else openCommandMenu();
-    }
-  });
-  const shortcut = $("command-kbd");
-  if (shortcut) shortcut.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1932,11 +1572,6 @@ function wirePolicies() {
   $("ingest-form").addEventListener("submit", ingestPolicies);
 }
 
-function openStatus() {
-  const dialog = $("status-dialog");
-  if (dialog && !dialog.open) dialog.showModal();
-}
-
 function wireDialogs() {
   for (const button of $$("[data-close]")) {
     button.addEventListener("click", () => {
@@ -1944,14 +1579,16 @@ function wireDialogs() {
       dialog?.close();
     });
   }
+  for (const button of $$("[data-open-dialog]")) {
+    button.addEventListener("click", () => {
+      const dialog = $(button.dataset.openDialog);
+      if (dialog && !dialog.open) dialog.showModal();
+    });
+  }
   for (const dialog of $$("dialog")) {
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
     });
-  }
-  $("mode-pill").addEventListener("click", openStatus);
-  for (const button of $$("[data-open-status]")) {
-    button.addEventListener("click", openStatus);
   }
 }
 
@@ -1972,12 +1609,8 @@ function init() {
   wireReports();
   wirePolicies();
   wireDialogs();
-  wireCommandMenu();
   $("theme-toggle")?.addEventListener("click", toggleTheme);
   syncThemeButton();
-  window.addEventListener("resize", () => {
-    if (state.health) $("mode-label").textContent = modeLabelText(state.health);
-  });
 
   loadHealth();
   loadStats();
