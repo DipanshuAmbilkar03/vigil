@@ -42,6 +42,40 @@ const append = (parent, ...children) => {
   return parent;
 };
 
+const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+const prefersReducedMotion = () => reducedMotionQuery.matches;
+
+/**
+ * Play the staggered entry animation once per distinct list state.
+ * Re-rendering identical content stays still, so filter keystrokes and
+ * analysis status updates do not make the interface twitch.
+ */
+function revealList(container, key) {
+  if (!container) return;
+  const signature = String(key ?? "");
+  if (container.dataset.revealKey === signature) return;
+  container.dataset.revealKey = signature;
+  if (prefersReducedMotion()) return;
+
+  [...container.children].forEach((child, index) => {
+    child.style.setProperty("--enter-index", String(Math.min(index, 5)));
+  });
+  container.classList.remove("is-entering");
+  void container.offsetWidth;
+  container.classList.add("is-entering");
+  clearTimeout(container._enterTimer);
+  container._enterTimer = setTimeout(() => container.classList.remove("is-entering"), 520);
+}
+
+function softRefresh(node) {
+  if (!node || prefersReducedMotion()) return;
+  node.classList.remove("is-refreshing");
+  void node.offsetWidth;
+  node.classList.add("is-refreshing");
+  clearTimeout(node._refreshTimer);
+  node._refreshTimer = setTimeout(() => node.classList.remove("is-refreshing"), 260);
+}
+
 /**
  * Render light inline markup from policy text without trusting it as HTML.
  * Only **bold** spans are interpreted; everything else stays a text node.
@@ -108,16 +142,31 @@ function dateSlug() {
 }
 
 let toastTimer = null;
+let toastExitTimer = null;
+
+function hideToast() {
+  const node = $("toast");
+  if (!node || node.hidden || node.classList.contains("leaving")) return;
+  if (prefersReducedMotion()) {
+    node.hidden = true;
+    return;
+  }
+  node.classList.add("leaving");
+  toastExitTimer = setTimeout(() => {
+    node.hidden = true;
+    node.classList.remove("leaving");
+  }, 180);
+}
 
 function toast(message, isError = false) {
   const node = $("toast");
+  clearTimeout(toastTimer);
+  clearTimeout(toastExitTimer);
+  node.classList.remove("leaving");
   node.textContent = message;
   node.classList.toggle("error", isError);
   node.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    node.hidden = true;
-  }, 4200);
+  toastTimer = setTimeout(hideToast, 4200);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -155,8 +204,7 @@ async function api(path, options = {}) {
 
   if (!response.ok) {
     if (response.status === 401) {
-      const dialog = $("api-key-dialog");
-      if (dialog && !dialog.open) dialog.showModal();
+      openDialog($("api-key-dialog"));
       throw new Error("This deployment requires an API key. Open API access in the sidebar.");
     }
     const detail = body && typeof body === "object" ? body.detail : null;
@@ -255,12 +303,36 @@ function readView() {
   return VIEWS.includes(raw) ? raw : "analyze";
 }
 
+let sidebarTimer = null;
+
+function syncNavIndicator() {
+  const indicator = $("nav-indicator");
+  if (!indicator) return;
+  const active = document.querySelector(".nav-item.active");
+  if (!active) {
+    indicator.hidden = true;
+    return;
+  }
+  indicator.hidden = false;
+  indicator.style.height = `${active.offsetHeight}px`;
+  indicator.style.transform = `translateY(${active.offsetTop}px)`;
+}
+
 function setSidebar(open) {
-  document.body.classList.toggle("sidebar-open", open);
-  const toggle = $("menu-toggle");
-  if (toggle) toggle.setAttribute("aria-expanded", String(open));
   const backdrop = $("sidebar-backdrop");
-  if (backdrop) backdrop.hidden = !open;
+  const toggle = $("menu-toggle");
+  clearTimeout(sidebarTimer);
+  if (backdrop && open) {
+    backdrop.hidden = false;
+    void backdrop.offsetWidth;
+  }
+  document.body.classList.toggle("sidebar-open", open);
+  if (toggle) toggle.setAttribute("aria-expanded", String(open));
+  if (backdrop && !open && !backdrop.hidden) {
+    sidebarTimer = setTimeout(() => {
+      if (!document.body.classList.contains("sidebar-open")) backdrop.hidden = true;
+    }, 260);
+  }
 }
 
 function showView(view) {
@@ -275,6 +347,7 @@ function showView(view) {
     if (active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
+  syncNavIndicator();
   document.title = VIEW_TITLES[view] || VIEW_TITLES.analyze;
   setSidebar(false);
   window.scrollTo({ top: 0, behavior: "auto" });
@@ -324,7 +397,9 @@ function clearOverlay() {
 function renderSessionStatus() {
   const frames = state.session.frames;
   const active = activeFrame();
+  const progress = $("analysis-progress");
   if (!frames.length) {
+    if (progress) progress.hidden = true;
     setStatus("");
     return;
   }
@@ -333,6 +408,7 @@ function renderSessionStatus() {
   const failed = frames.filter((frame) => frame.status === "error");
   const running = frames.find((frame) => frame.status === "running");
   const queued = frames.filter((frame) => frame.status === "queued");
+  if (progress) progress.hidden = !running && queued.length === 0;
 
   if (active?.status === "error") {
     setStatus(active.error || "Analysis failed.", true);
@@ -645,6 +721,7 @@ function renderSessionReports() {
       el("p", null, "Add a site photo to see hazards, severity, and the policy behind each finding."),
     );
     container.append(empty);
+    revealList(container, "empty:none");
     return;
   }
 
@@ -665,6 +742,7 @@ function renderSessionReports() {
     container.append(
       append(el("div", "empty-state"), el("h3", null, message), el("p", null, detail)),
     );
+    revealList(container, `empty:${message}`);
     return;
   }
 
@@ -672,6 +750,10 @@ function renderSessionReports() {
     (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9),
   );
   for (const report of sorted) container.append(reportCard(report));
+  revealList(
+    container,
+    `reports:${sorted.map((report) => report.event_id || report.frame_ref).join("|")}`,
+  );
 }
 
 function reportCard(report) {
@@ -961,7 +1043,7 @@ function filteredReports() {
   return state.reports.filter(matchesFilters);
 }
 
-function renderReportList() {
+function renderReportList({ animate = false } = {}) {
   const list = $("report-list");
   const filtered = filteredReports();
   $("log-count").textContent = state.reports.length
@@ -971,13 +1053,11 @@ function renderReportList() {
     : "";
 
   if (!filtered.length) {
-    list.replaceChildren(
-      logEmpty(
-        state.reports.length
-          ? "No incidents match these filters."
-          : "No incidents yet. Check a photo to create the first record.",
-      ),
-    );
+    const message = state.reports.length
+      ? "No incidents match these filters."
+      : "No incidents yet. Check a photo to create the first record.";
+    list.replaceChildren(logEmpty(message));
+    if (animate) revealList(list, `empty:${message}`);
     return;
   }
 
@@ -1023,6 +1103,7 @@ function renderReportList() {
     row.append(severity, main, confidence, status, el("span", "log-chevron", "›"));
     list.append(row);
   }
+  if (animate) revealList(list, `rows:${filtered.map((report) => report.event_id).join("|")}`);
 }
 
 async function loadReports() {
@@ -1034,7 +1115,7 @@ async function loadReports() {
     state.reports = reports;
     state.stats = stats;
     renderStats();
-    renderReportList();
+    renderReportList({ animate: true });
   } catch (error) {
     $("log-count").textContent = "";
     $("report-list").replaceChildren(logEmpty(error.message || "Could not load the incident log."));
@@ -1210,11 +1291,12 @@ function renderReportDetail(body) {
   container.append(verification);
 
   container.append(buildReviewShell(report, reviews));
+  softRefresh(container);
 }
 
 async function openReport(eventId, { keepOpen = false } = {}) {
   const dialog = $("report-dialog");
-  if (!dialog.open) dialog.showModal();
+  openDialog(dialog);
   if (!keepOpen) {
     $("detail-chips").replaceChildren();
     $("detail-body").replaceChildren(
@@ -1252,6 +1334,7 @@ function renderPolicyResults(body) {
 
   if (!chunks.length) {
     container.append(policyEmpty("No clauses matched that query.", "Try a shorter phrase or a clause topic."));
+    revealList(container, `empty:${state.policy.query}`);
     return;
   }
 
@@ -1279,6 +1362,10 @@ function renderPolicyResults(body) {
     card.append(meta);
     container.append(card);
   }
+  revealList(
+    container,
+    `chunks:${state.policy.query}:${chunks.map((chunk) => chunk.clause_id).join("|")}`,
+  );
 }
 
 async function runPolicySearch(query) {
@@ -1347,7 +1434,7 @@ async function ingestPolicies(event) {
     toast(`Indexed ${plural(body.chunks, "policy clause")} from ${plural(body.files, "file")}.`);
     input.value = "";
     $("ingest-replace").checked = false;
-    $("ingest-dialog")?.close();
+    closeDialog($("ingest-dialog"));
     setHint(result, "Markdown, plain text, or PDF. New clauses become citable immediately.");
     await loadHealth();
     if (state.policy.query) await runPolicySearch(state.policy.query);
@@ -1431,6 +1518,46 @@ function toggleTheme() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Dialog motion                                                              */
+/* -------------------------------------------------------------------------- */
+
+function openDialog(dialog) {
+  if (!dialog) return;
+  dialog._cancelDialogClose?.();
+  dialog.classList.remove("is-closing");
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeDialog(dialog) {
+  if (!dialog || !dialog.open || dialog.classList.contains("is-closing")) return;
+  if (prefersReducedMotion()) {
+    dialog.classList.remove("is-closing");
+    dialog.close();
+    return;
+  }
+
+  let timer = 0;
+  const cleanup = () => {
+    dialog.removeEventListener("animationend", onEnd);
+    clearTimeout(timer);
+    dialog.classList.remove("is-closing");
+    if (dialog._cancelDialogClose === cleanup) dialog._cancelDialogClose = null;
+  };
+  const finish = () => {
+    cleanup();
+    if (dialog.open) dialog.close();
+  };
+  const onEnd = (event) => {
+    if (event.target === dialog) finish();
+  };
+
+  dialog._cancelDialogClose = cleanup;
+  dialog.classList.add("is-closing");
+  dialog.addEventListener("animationend", onEnd);
+  timer = setTimeout(finish, 260);
+}
+
+/* -------------------------------------------------------------------------- */
 /* Event wiring                                                               */
 /* -------------------------------------------------------------------------- */
 
@@ -1454,6 +1581,7 @@ function wireNavigation() {
   });
   window.addEventListener("resize", () => {
     if (window.innerWidth > 900) setSidebar(false);
+    syncNavIndicator();
   });
   window.addEventListener("hashchange", () => showView(readView()));
 }
@@ -1574,20 +1702,22 @@ function wirePolicies() {
 
 function wireDialogs() {
   for (const button of $$("[data-close]")) {
-    button.addEventListener("click", () => {
-      const dialog = $(button.dataset.close);
-      dialog?.close();
-    });
+    button.addEventListener("click", () => closeDialog($(button.dataset.close)));
   }
   for (const button of $$("[data-open-dialog]")) {
-    button.addEventListener("click", () => {
-      const dialog = $(button.dataset.openDialog);
-      if (dialog && !dialog.open) dialog.showModal();
-    });
+    button.addEventListener("click", () => openDialog($(button.dataset.openDialog)));
   }
   for (const dialog of $$("dialog")) {
     dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) dialog.close();
+      if (event.target === dialog) closeDialog(dialog);
+    });
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeDialog(dialog);
+    });
+    dialog.addEventListener("close", () => {
+      dialog._cancelDialogClose?.();
+      dialog.classList.remove("is-closing");
     });
   }
 }

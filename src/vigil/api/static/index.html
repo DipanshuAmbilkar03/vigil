@@ -141,6 +141,7 @@
         </div>
 
         <nav class="app-nav">
+          <span id="nav-indicator" class="nav-indicator" aria-hidden="true"></span>
           <a class="nav-item active" href="#analyze" data-view="analyze">
             <svg class="icon"><use href="#i-camera"></use></svg>
             <span>Frame check</span>
@@ -256,6 +257,7 @@
                     <span id="summary" class="panel-meta"></span>
                   </div>
                   <button id="scope-toggle" class="text-button" type="button" hidden>Show all photos</button>
+                  <div id="analysis-progress" class="analysis-progress" hidden aria-hidden="true"><span></span></div>
                 </div>
                 <div class="results-body">
                   <div id="reports" class="reports">

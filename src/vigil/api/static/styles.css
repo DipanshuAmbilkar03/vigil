@@ -48,6 +48,12 @@
   --shadow-md: 0 8px 24px rgba(20, 28, 35, 0.1);
   --shadow-lg: 0 24px 64px rgba(20, 28, 35, 0.18);
   --radius: 8px;
+
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
 }
 
 :root[data-theme="dark"] {
@@ -256,9 +262,10 @@ code,
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease;
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform 80ms ease;
 }
 
 .btn .icon {
@@ -336,6 +343,10 @@ code,
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.btn:not(:disabled):active {
+  transform: translateY(1px);
 }
 
 .btn-sm {
@@ -552,13 +563,31 @@ input[type="checkbox"] {
 }
 
 .app-nav {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-top: 30px;
 }
 
+.nav-indicator {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 38px;
+  border-radius: 6px;
+  background: var(--brand-soft);
+  pointer-events: none;
+  transition:
+    transform var(--motion-slow) var(--ease-out),
+    height var(--motion-fast) ease;
+  will-change: transform;
+}
+
 .nav-item {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -568,6 +597,7 @@ input[type="checkbox"] {
   color: var(--ink-2);
   font-size: 13.5px;
   font-weight: 500;
+  transition: color var(--motion-fast) ease;
 }
 
 .nav-item .icon {
@@ -576,13 +606,12 @@ input[type="checkbox"] {
   color: var(--muted);
 }
 
-.nav-item:hover {
+.nav-item:not(.active):hover {
   background: var(--surface-2);
   color: var(--ink);
 }
 
 .nav-item.active {
-  background: var(--brand-soft);
   color: var(--brand-strong);
   font-weight: 600;
 }
@@ -604,6 +633,18 @@ input[type="checkbox"] {
   color: var(--ink-2);
   font-size: 10.5px;
   font-weight: 600;
+  animation: badge-pop var(--motion-base) var(--ease-out);
+}
+
+@keyframes badge-pop {
+  from {
+    opacity: 0.4;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .nav-item.active .nav-badge {
@@ -711,15 +752,17 @@ input[type="checkbox"] {
 }
 
 .view {
-  animation: view-in 0.14s ease-out;
+  animation: view-in var(--motion-slow) var(--ease-out) both;
 }
 
 @keyframes view-in {
   from {
     opacity: 0;
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
+    transform: none;
   }
 }
 
@@ -800,6 +843,77 @@ input[type="checkbox"] {
   padding: 0;
 }
 
+.results-card {
+  position: relative;
+}
+
+.results-card .panel-head {
+  position: relative;
+}
+
+.analysis-progress {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  background: var(--surface-3);
+  pointer-events: none;
+}
+
+.analysis-progress span {
+  display: block;
+  width: 34%;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--brand);
+  animation: analysis-sweep 1.2s linear infinite;
+}
+
+@keyframes analysis-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(310%);
+  }
+}
+
+/* Staggered list entry for rendered findings, clauses, and incident rows. */
+.reports.is-entering > *,
+.policy-results.is-entering > *,
+.report-list.is-entering > * {
+  animation: enter-up var(--motion-base) var(--ease-out) both;
+  animation-delay: calc(var(--enter-index, 0) * 24ms);
+}
+
+@keyframes enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.is-refreshing {
+  animation: soft-in var(--motion-base) var(--ease-out);
+}
+
+@keyframes soft-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .dropzone {
   display: flex;
   min-height: 360px;
@@ -813,8 +927,8 @@ input[type="checkbox"] {
   text-align: center;
   cursor: pointer;
   transition:
-    border-color 0.12s ease,
-    background-color 0.12s ease;
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease;
 }
 
 .dropzone:hover,
@@ -833,6 +947,17 @@ input[type="checkbox"] {
   border-radius: 50%;
   background: var(--surface);
   color: var(--muted);
+  transition:
+    color var(--motion-base) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    transform var(--motion-base) var(--ease-out);
+}
+
+.dropzone:hover .dropzone-icon,
+.dropzone.over .dropzone-icon {
+  border-color: var(--brand-line);
+  color: var(--brand);
+  transform: translateY(-2px);
 }
 
 .dropzone-icon .icon {
@@ -928,7 +1053,20 @@ input[type="checkbox"] {
 }
 
 .thumb.running .thumb-state {
-  background: #3b82f6;
+  background: var(--brand);
+  animation: thumb-pulse 1.4s ease-out infinite;
+}
+
+@keyframes thumb-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--brand-line);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(0, 0, 0, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
+  }
 }
 
 .thumb.done .thumb-state {
@@ -1083,6 +1221,11 @@ input[type="checkbox"] {
   color: var(--ink-2);
   font-size: 12px;
   line-height: 1.55;
+}
+
+.why[open] > p,
+.cite[open] > blockquote {
+  animation: soft-in var(--motion-base) var(--ease-out);
 }
 
 .actions {
@@ -1600,6 +1743,50 @@ dialog {
   background: rgba(15, 20, 24, 0.42);
 }
 
+.dialog[open] {
+  animation: dialog-in var(--motion-base) var(--ease-out);
+}
+
+.dialog[open]::backdrop {
+  animation: backdrop-in var(--motion-base) var(--ease-out);
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.995);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 .dialog-head {
   display: flex;
   align-items: flex-start;
@@ -1665,7 +1852,7 @@ dialog {
 .drawer-dialog[open] {
   display: flex;
   flex-direction: column;
-  animation: drawer-in 0.16s ease-out;
+  animation: drawer-in var(--motion-slow) var(--ease-out);
 }
 
 .drawer-dialog .dialog-body {
@@ -1675,13 +1862,32 @@ dialog {
 
 @keyframes drawer-in {
   from {
-    opacity: 0.5;
-    transform: translateX(18px);
+    opacity: 0;
+    transform: translateX(22px);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: none;
   }
+}
+
+@keyframes drawer-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+.dialog.is-closing {
+  animation: dialog-out 150ms var(--ease-in) forwards;
+}
+
+.dialog.is-closing::backdrop {
+  animation: backdrop-out 150ms var(--ease-in) forwards;
+}
+
+.drawer-dialog.is-closing {
+  animation: drawer-out 170ms var(--ease-in) forwards;
 }
 
 .detail-heading {
@@ -1972,7 +2178,11 @@ dialog {
   box-shadow: var(--shadow-md);
   font-size: 12.5px;
   line-height: 1.45;
-  animation: toast-in 0.14s ease-out;
+  animation: toast-in var(--motion-base) var(--ease-out);
+}
+
+.toast.leaving {
+  animation: toast-out 150ms var(--ease-in) forwards;
 }
 
 :root[data-theme="dark"] .toast {
@@ -1993,7 +2203,14 @@ dialog {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px);
   }
 }
 
@@ -2039,7 +2256,7 @@ dialog {
     width: 270px;
     height: 100dvh;
     transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    transition: transform var(--motion-slow) var(--ease-out);
     box-shadow: 20px 0 60px rgba(0, 0, 0, 0.22);
   }
 
@@ -2057,6 +2274,16 @@ dialog {
     inset: 0;
     z-index: 55;
     background: rgba(15, 20, 24, 0.44);
+    opacity: 0;
+    transition: opacity var(--motion-slow) var(--ease-out);
+  }
+
+  body.sidebar-open .sidebar-backdrop:not([hidden]) {
+    opacity: 1;
+  }
+
+  body:not(.sidebar-open) .sidebar-backdrop:not([hidden]) {
+    pointer-events: none;
   }
 
   .mobile-bar {
@@ -2276,5 +2503,16 @@ dialog {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .analysis-progress span {
+    width: 100%;
+    transform: none;
+    opacity: 0.7;
+    animation: none !important;
+  }
+
+  .thumb.running .thumb-state {
+    box-shadow: none;
   }
 }
