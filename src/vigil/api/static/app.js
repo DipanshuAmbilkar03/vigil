@@ -679,6 +679,78 @@ function scopedReports() {
   );
 }
 
+function renderSessionSummary(reports, done) {
+  const node = $("session-summary");
+  if (!node) return;
+
+  if (!reports.length) {
+    node.hidden = true;
+    node.replaceChildren();
+    delete node.dataset.summaryKey;
+    return;
+  }
+
+  const counts = severitySummary(reports);
+  const pending = reports.filter((report) => report.needs_human_review).length;
+  const critical = counts.critical || 0;
+  const high = counts.high || 0;
+  const urgent = critical + high;
+
+  let kicker = "No urgent findings";
+  let headline = `${plural(reports.length, "finding")} recorded for the audit trail`;
+  if (critical && high) {
+    kicker = "Action needed";
+    headline = `${plural(urgent, "critical or high-severity finding")} need attention`;
+  } else if (critical) {
+    kicker = "Action needed";
+    headline = `${plural(critical, "critical finding")} ${critical === 1 ? "needs" : "need"} immediate attention`;
+  } else if (high) {
+    kicker = "Action needed";
+    headline = `${plural(high, "high-severity finding")} ${high === 1 ? "needs" : "need"} attention`;
+  } else if (pending) {
+    kicker = "Review recommended";
+    headline = `${plural(pending, "finding")} ${pending === 1 ? "needs" : "need"} a human decision`;
+  }
+
+  const copy = el("div", "session-summary-copy");
+  copy.append(
+    el("span", `session-kicker${urgent ? " urgent" : ""}`, kicker),
+    el("h3", null, headline),
+    el("p", null, `${plural(reports.length, "finding")} in ${plural(done.length, "photo")}.`),
+  );
+
+  const side = el("div", "session-summary-side");
+  const tallies = el("div", "severity-tallies");
+  for (const severity of ["critical", "high", "medium", "low"]) {
+    if (!counts[severity]) continue;
+    const tally = el("span", `severity-tally ${severity}`);
+    tally.append(el("strong", null, String(counts[severity])), el("span", null, severity));
+    tallies.append(tally);
+  }
+  side.append(tallies);
+  side.append(
+    pending
+      ? el("span", "badge review", `${pending} need${pending === 1 ? "s" : ""} review`)
+      : el("span", "badge grounded", "No review pending"),
+  );
+
+  const key = [
+    reports.length,
+    done.length,
+    critical,
+    high,
+    counts.medium || 0,
+    counts.low || 0,
+    pending,
+  ].join(":");
+  node.replaceChildren(copy, side);
+  node.hidden = false;
+  if (node.dataset.summaryKey !== key) {
+    node.dataset.summaryKey = key;
+    softRefresh(node);
+  }
+}
+
 function renderSessionReports() {
   const container = $("reports");
   const frames = state.session.frames;
@@ -693,20 +765,9 @@ function renderSessionReports() {
   scopeToggle.textContent = state.session.showAll ? "Show current photo" : "Show all photos";
   scopeToggle.classList.toggle("active", state.session.showAll);
   exportButton.disabled = done.length === 0;
+  summary.textContent = frames.length > 1 ? `${done.length}/${frames.length} photos` : "";
 
-  if (frames.length) {
-    const counts = severitySummary(reports);
-    const parts = [];
-    for (const severity of ["critical", "high", "medium", "low"]) {
-      if (counts[severity]) parts.push(`${counts[severity]} ${severity}`);
-    }
-    if (!parts.length) parts.push("No findings");
-    if (frames.length > 1) parts.push(`${done.length}/${frames.length} photos`);
-    summary.textContent = parts.join(" · ");
-  } else {
-    summary.textContent = "";
-  }
-
+  renderSessionSummary(reports, done);
   container.replaceChildren();
 
   if (!frames.length) {
@@ -756,6 +817,18 @@ function renderSessionReports() {
   );
 }
 
+function incidentSummary(report) {
+  const label = report.hazard_label || HAZARDS[report.hazard] || report.hazard || "";
+  let text = String(report.summary || "")
+    .replace(/\s*Assessed severity:.*$/i, "")
+    .trim();
+  if (label && text.toLowerCase().startsWith(label.toLowerCase())) {
+    text = text.slice(label.length).replace(/^[\s.,;:—-]+/, "");
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  return text;
+}
+
 function reportCard(report) {
   const card = el("article", `report sev-${report.severity}`);
   const top = el("div", "report-top");
@@ -769,45 +842,70 @@ function reportCard(report) {
   meta.append(
     el("span", null, report.frame_ref),
     el("span", null, `${percent(report.confidence)} confidence`),
-    el("span", report.grounded ? "verified" : "unverified", report.grounded ? "Policy verified" : "Not verified"),
+    el(
+      "span",
+      report.grounded ? "verified" : "unverified",
+      report.grounded ? "Policy verified" : "Not verified",
+    ),
   );
 
-  card.append(top, el("p", "summary", report.summary), meta);
+  card.append(top, el("p", "summary", incidentSummary(report)), meta);
 
+  const details = el("details", "report-details");
+  const summary = el("summary");
+  const counts = [];
+  if (report.required_actions?.length) {
+    counts.push(plural(report.required_actions.length, "action"));
+  }
+  if (report.citations?.length) {
+    counts.push(plural(report.citations.length, "policy citation"));
+  }
+  summary.append(
+    el("span", "report-details-label", "Evidence & next steps"),
+    el("span", "report-details-count", counts.join(" · ") || "Details"),
+  );
+  details.append(summary);
+
+  const body = el("div", "report-details-body");
   if (report.rationale) {
-    const why = el("details", "why");
-    why.append(el("summary", null, "Why this severity"), el("p", null, report.rationale));
-    card.append(why);
+    const why = el("div", "report-detail-block");
+    why.append(el("h4", null, "Why this severity"), el("p", null, report.rationale));
+    body.append(why);
   }
 
   if (report.required_actions?.length) {
-    const actions = el("ul", "actions");
-    for (const action of report.required_actions) actions.append(el("li", null, action));
-    card.append(actions);
+    const actions = el("div", "report-detail-block");
+    actions.append(el("h4", null, "Required actions"));
+    const list = el("ul", "actions");
+    for (const action of report.required_actions) list.append(el("li", null, action));
+    actions.append(list);
+    body.append(actions);
   }
 
-  const cites = el("div", "cites");
+  const cites = el("div", "report-detail-block");
+  cites.append(el("h4", null, "Policy basis"));
   if (report.citations?.length) {
     for (const citation of report.citations) {
-      const details = el("details", "cite");
-      const summary = el("summary");
-      summary.append(
+      const cite = el("div", "report-cite");
+      const head = el("div", "report-cite-head");
+      head.append(
         el("code", null, citation.clause_id),
         el("span", null, citation.title || citation.source || "policy clause"),
       );
-      details.append(summary);
-      if (citation.quote) {
-        details.append(el("blockquote", null, `“${citation.quote}”`));
-      }
-      cites.append(details);
+      cite.append(head);
+      if (citation.quote) cite.append(el("blockquote", null, `“${citation.quote}”`));
+      cites.append(cite);
     }
   } else {
-    cites.append(el("span", "muted", "No verified citations returned."));
+    cites.append(el("p", "muted", "No verified citations returned."));
   }
-  card.append(cites);
+  body.append(cites);
+
+  details.append(body);
+  card.append(details);
 
   const foot = el("div", "report-foot");
-  const open = el("button", "report-link", "Open in incident log →");
+  const open = el("button", "report-link", "Open incident →");
   open.type = "button";
   open.addEventListener("click", () => {
     navigate("reports");
@@ -1082,7 +1180,7 @@ function renderReportList({ animate = false } = {}) {
     );
     const citation = report.citations?.[0];
     if (citation) meta.append(el("span", null, citation.clause_id));
-    main.append(el("h3", null, report.hazard_label), el("p", null, report.summary), meta);
+    main.append(el("h3", null, report.hazard_label), el("p", null, incidentSummary(report)), meta);
 
     const confidence = el("div", "log-conf");
     confidence.append(el("span", null, percent(report.confidence)));
@@ -1161,29 +1259,50 @@ function buildCitations(report) {
   return section;
 }
 
+const DECISION_LABELS = {
+  approved: "Approved",
+  rejected: "Rejected",
+  escalated: "Escalated",
+};
+
+function buildReviewStatus(report, reviews) {
+  const latest = reviews[reviews.length - 1];
+  const queueState = report.needs_human_review ? "in review queue" : "optional review";
+  const status = el("div", "review-status");
+  const copy = el("div", "review-status-copy");
+  copy.append(
+    el("span", "review-status-kicker", "Review status"),
+    el(
+      "strong",
+      `review-state ${latest ? latest.decision : "pending"}`,
+      latest ? DECISION_LABELS[latest.decision] || latest.decision : "Awaiting decision",
+    ),
+  );
+  copy.append(
+    el(
+      "span",
+      "review-status-meta",
+      latest
+        ? `${latest.reviewer} · ${formatTimestamp(latest.created_at)}`
+        : `No decision recorded yet · ${queueState}`,
+    ),
+  );
+  status.append(copy, el("span", "review-level", "Single level"));
+  return status;
+}
+
 function buildReviewShell(report, reviews) {
   const shell = el("section", "review-shell");
-  shell.append(el("h3", null, "Human review"));
-
-  if (reviews.length) {
-    const history = el("div", "review-history");
-    for (const review of reviews) {
-      const row = el("div", "review-item");
-      row.append(
-        el("strong", null, review.decision),
-        el("span", null, review.reviewer),
-        el("span", "muted", formatTimestamp(review.created_at)),
-      );
-      if (review.note) row.append(el("span", "muted", `— ${review.note}`));
-      history.append(row);
-    }
-    shell.append(history);
-  } else {
-    shell.append(el("p", "muted", "No review recorded yet."));
-  }
+  shell.append(el("h3", null, "Review decision"), buildReviewStatus(report, reviews));
+  shell.append(
+    el(
+      "p",
+      "review-explain",
+      "This log records a single decision per incident. Approve or reject closes the finding; escalate hands it to a higher-level reviewer outside this log.",
+    ),
+  );
 
   const form = el("form", "review-form");
-  form.style.marginTop = "10px";
 
   const reviewer = el("input");
   reviewer.id = "reviewer";
@@ -1200,14 +1319,8 @@ function buildReviewShell(report, reviews) {
   note.setAttribute("aria-label", "Review note");
   note.rows = 2;
 
-  const actions = el("div", "review-actions");
-  const decisions = [
-    ["approved", "Approve", "btn btn-sm btn-success", "Approved"],
-    ["rejected", "Reject", "btn btn-sm btn-outline-danger", "Rejected"],
-    ["escalated", "Escalate", "btn btn-sm btn-outline-warning", "Escalated"],
-  ];
   const buttons = [];
-  for (const [decision, label, className, pastTense] of decisions) {
+  const decisionButton = (decision, label, className, pastTense) => {
     const button = el("button", className, label);
     button.type = "button";
     button.addEventListener("click", async () => {
@@ -1230,12 +1343,60 @@ function buildReviewShell(report, reviews) {
       }
     });
     buttons.push(button);
-    actions.append(button);
-  }
+    return button;
+  };
 
-  form.append(reviewer, note, actions);
+  const closeGroup = el("div", "review-group");
+  const closeActions = el("div", "review-actions");
+  closeActions.append(
+    decisionButton("approved", "Approve finding", "btn btn-sm btn-success", "Approved"),
+    decisionButton("rejected", "Reject finding", "btn btn-sm btn-outline-danger", "Rejected"),
+  );
+  closeGroup.append(
+    el("span", "review-group-label", "Close the finding"),
+    el(
+      "p",
+      "review-group-hint",
+      "Approve accepts the finding and its required actions. Reject dismisses it — add a note explaining why.",
+    ),
+    closeActions,
+  );
+
+  const handoffGroup = el("div", "review-group review-group-handoff");
+  const handoffActions = el("div", "review-actions");
+  handoffActions.append(
+    decisionButton("escalated", "Escalate to higher level", "btn btn-sm btn-outline-warning", "Escalated"),
+  );
+  handoffGroup.append(
+    el("span", "review-group-label", "Hand off"),
+    el(
+      "p",
+      "review-group-hint",
+      "Escalate keeps the incident open for a higher-level decision this console does not record.",
+    ),
+    handoffActions,
+  );
+
+  form.append(reviewer, note, closeGroup, handoffGroup);
   form.addEventListener("submit", (event) => event.preventDefault());
   shell.append(form);
+
+  if (reviews.length) {
+    const history = el("div", "review-history");
+    history.append(el("h4", "review-history-title", "Decision history"));
+    for (const review of reviews) {
+      const row = el("div", `review-item ${review.decision}`);
+      row.append(
+        el("strong", null, DECISION_LABELS[review.decision] || review.decision),
+        el("span", null, review.reviewer),
+        el("span", "muted", formatTimestamp(review.created_at)),
+      );
+      if (review.note) row.append(el("span", "review-item-note", `“${review.note}”`));
+      history.append(row);
+    }
+    shell.append(history);
+  }
+
   return shell;
 }
 
@@ -1252,13 +1413,12 @@ function renderReportDetail(body) {
   append(
     container,
     title,
-    el("p", "detail-summary", report.summary),
+    el("p", "detail-summary", incidentSummary(report)),
     buildDetailMeta(report),
   );
 
   const rationale = el("section", "detail-section");
   rationale.append(el("h3", null, "Why this severity"), el("p", null, report.rationale));
-  container.append(rationale);
 
   if (report.required_actions?.length) {
     const actions = el("section", "detail-section");
@@ -1268,8 +1428,6 @@ function renderReportDetail(body) {
     actions.append(list);
     container.append(actions);
   }
-
-  container.append(buildCitations(report));
 
   const verification = el("section", "detail-section");
   verification.append(el("h3", null, "Verification"));
@@ -1288,7 +1446,27 @@ function renderReportDetail(body) {
     for (const issue of issues) list.append(el("li", null, issue));
     verification.append(list);
   }
-  container.append(verification);
+
+  const evidence = el("details", "detail-evidence");
+  const evidenceSummary = el("summary");
+  evidenceSummary.append(
+    el("span", null, "Evidence & verification"),
+    el(
+      "span",
+      "detail-evidence-count",
+      [
+        report.citations?.length ? plural(report.citations.length, "policy citation") : null,
+        issues.length ? plural(issues.length, "issue") : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Rationale and policy",
+    ),
+  );
+  evidence.append(evidenceSummary);
+  const evidenceBody = el("div", "detail-evidence-body");
+  evidenceBody.append(rationale, buildCitations(report), verification);
+  evidence.append(evidenceBody);
+  container.append(evidence);
 
   container.append(buildReviewShell(report, reviews));
   softRefresh(container);

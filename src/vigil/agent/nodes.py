@@ -158,7 +158,7 @@ def finalize(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
         hazard=event.hazard,
         hazard_label=event.hazard_label,
         severity=severity,
-        summary=_summary(event, severity, citations),
+        summary=_summary(event),
         rationale=assessment.rationale or "No rationale returned.",
         required_actions=_actions(assessment, grounded),
         citations=citations,
@@ -256,15 +256,10 @@ def _clamp_severity(hazard: HazardType, severity: Severity) -> Severity:
     return severity
 
 
-def _summary(event: SafetyEvent, severity: Severity, citations: list[Citation]) -> str:
+def _summary(event: SafetyEvent) -> str:
     when = event.captured_at.strftime("%Y-%m-%d %H:%M UTC")
     location = f" in zone '{event.zone}'" if event.zone else ""
-    cited = ", ".join(citation.clause_id for citation in citations)
-    tail = f" Policy basis: {cited}." if cited else " No policy clause could be grounded."
-    return (
-        f"{event.hazard_label} observed by {event.camera_id} at {when}{location}. "
-        f"Assessed severity: {severity.value}.{tail}"
-    )
+    return f"{event.hazard_label} observed by {event.camera_id} at {when}{location}."
 
 
 def _actions(assessment: Assessment, grounded: bool) -> list[str]:

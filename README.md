@@ -178,13 +178,16 @@ No image handy? Click **Use sample**, or open
 **<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
 
 - **Frame check.** Drop one or more photos, watch the queue, and inspect
-  detections overlaid on the image. Findings show severity, required actions, the
-  verbatim policy quote, and whether the grounding check passed. Sessions export
-  to Markdown. The photo stays pinned beside the findings on desktop.
+  detections overlaid on the image. A session summary states what needs
+  attention first; each finding shows severity, a plain-language observation,
+  and whether the grounding check passed. Required actions and the verbatim
+  policy quote sit behind one **Evidence & next steps** expander. Sessions
+  export to Markdown. The photo stays pinned beside the findings on desktop.
 - **Incidents.** Search and filter the persisted audit trail by severity,
-  hazard, or review state; open a report and record `approved`, `rejected`, or
-  `escalated` with a reviewer name and note. Approved and rejected reports leave
-  the review queue; escalations stay open. The log exports to JSON or Markdown.
+  hazard, or review state; open a report for the full evidence. Review is a
+  single level: **Approve** or **Reject** closes the finding, **Escalate** keeps
+  it in the queue for a higher-level reviewer, and only findings flagged
+  **Needs review** wait in that queue. The log exports to JSON or Markdown.
 - **Policy library.** Search the hybrid retrieval layer directly, inspect the
   BM25/vector scores, and ingest new `.md`, `.txt`, or `.pdf` policies. New
   clauses become citable immediately.

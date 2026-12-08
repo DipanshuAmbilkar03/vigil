@@ -49,6 +49,7 @@ def test_analyze_persists_reports(client: TestClient) -> None:
     reports = response.json()
     assert len(reports) == 4
     assert all(report["grounded"] for report in reports)
+    assert all("Assessed severity" not in report["summary"] for report in reports)
     assert {report["hazard"] for report in reports} == {
         "ppe_missing_helmet",
         "ppe_missing_vest",

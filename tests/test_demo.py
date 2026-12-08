@@ -23,6 +23,7 @@ def test_app_page_is_served(client: TestClient) -> None:
     assert "Policy library" in page.text
     assert 'id="upload"' in page.text
     assert 'id="replace"' in page.text
+    assert 'id="session-summary"' in page.text
     assert 'id="theme-toggle"' in page.text
     assert 'id="ingest-dialog"' in page.text
     assert 'id="api-key"' in page.text
