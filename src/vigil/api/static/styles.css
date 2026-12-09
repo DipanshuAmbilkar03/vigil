@@ -688,6 +688,14 @@ input[type="checkbox"] {
   height: 15px;
 }
 
+.admin-action.is-admin {
+  color: var(--ok);
+}
+
+.admin-action.is-admin:hover {
+  color: var(--ok);
+}
+
 .sidebar-backdrop:not([hidden]) {
   display: none;
 }
@@ -1426,6 +1434,12 @@ input[type="checkbox"] {
 
 .report-foot {
   margin-top: 10px;
+}
+
+.preview-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 
 .report-link {
@@ -2237,6 +2251,27 @@ dialog {
   line-height: 1.5;
 }
 
+.review-locked {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.review-locked p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.review-locked .btn {
+  flex: none;
+}
+
 .review-status {
   display: flex;
   align-items: flex-start;
@@ -2410,6 +2445,10 @@ dialog {
 
 .api-dialog .dialog-body input {
   width: 100%;
+}
+
+.api-dialog .hint {
+  margin-top: 10px;
 }
 
 .help-text {

@@ -7,9 +7,12 @@ Usage:
 
 The image downloads the fine-tuned YOLO weights from the GitHub release and
 checks their SHA-256 at build time. A Modal Volume keeps the SQLite audit trail
-and the policy index across cold starts. The app has no LLM API key, so report
-prose uses the deterministic offline responder; detection, retrieval, citation
-verification, severity rules, and the review workflow all run for real.
+and the policy index across cold starts. The `vigil-admin` Secret supplies
+`VIGIL_API_KEY`, so only the operator can add policies, save analyses, or record
+review decisions; visitors get read-only browsing and preview-only detection.
+The app has no LLM API key, so report prose uses the deterministic offline
+responder; detection, retrieval, citation verification, severity rules, and the
+review workflow all run for real.
 """
 
 from __future__ import annotations
@@ -89,6 +92,7 @@ image = (
 @app.function(
     image=image,
     volumes={DATA_DIR: volume},
+    secrets=[modal.Secret.from_name("vigil-admin")],
     cpu=2,
     memory=2048,
     timeout=300,

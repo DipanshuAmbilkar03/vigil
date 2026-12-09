@@ -203,7 +203,8 @@ Runtime details stay out of the safety workflow; the console shows only the
 policy count and the incident state a reviewer needs. The default remains the
 offline deterministic responder — no external model request is made. Set
 `VIGIL_LLM_BACKEND` plus the relevant API key to move reasoning to OpenAI or
-Anthropic. `/health` still reports the active backends for operators.
+Anthropic. An authenticated `/health` still reports the active backends for
+operators.
 
 ### Where data lives
 
@@ -219,8 +220,10 @@ The SQLite database has three tables: `events` (the structured observation),
 `reviews` (an append-only human decision history). `/stats` reads aggregate
 counts from those tables; `/reports` and `/reports/{id}` read the audit trail.
 The policy index is rebuilt by `vigil ingest`, or on container boot when the
-store is empty. `GET /health` returns `database_location`, `vector_location`, and
-`policies_location` for operators who need to inspect the running service.
+store is empty. With the administrator token, `GET /health` also returns
+`database_location`, `vector_location`, and `policies_location` for operators
+who need to inspect the running service; anonymous callers only see status,
+version, capability flags, and the chunk count.
 
 Inspect the local database directly:
 
@@ -233,9 +236,11 @@ sqlite3 vigil.db 'select event_id, hazard, captured_at from reports order by cap
 A 60-second recording plan, with the exact numbers to quote, is in
 [`docs/demo-script.md`](docs/demo-script.md).
 
-If the server sets `VIGIL_API_KEY`, open **API access** in the sidebar and paste
-the token. It is kept in `sessionStorage` for that tab only; the local console
-needs no key.
+If the server sets `VIGIL_API_KEY`, open **Admin sign in** in the sidebar and
+paste the token. It is kept in `sessionStorage` for that tab only. Visitors can
+browse incidents, search policies, and run photo previews; the token unlocks
+saving analyses, adding policy documents, and recording review decisions. The
+local console needs no key.
 
 > Legacy `/demo` URLs redirect (308) to `/app`, preserving the query string.
 
@@ -294,16 +299,20 @@ training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
 | `POST /ingest` | Upload policy documents (`.md`, `.txt`, `.pdf`) |
 | `GET /search?q=` | Inspect retrieval directly |
 | `POST /analyze` | Analyse a recorded frame observation (no GPU needed) |
-| `POST /analyze/image` | Detector in the loop (requires the `vision` extra) |
+| `POST /analyze/image` | Public detector preview; saves only with the administrator token |
 | `GET /reports` | List reports, filter with `?needs_review=true` |
 | `POST /reports/{id}/review` | Record `approved`, `rejected`, or `escalated`; escalate keeps the queue open |
 | `GET /stats` | Grounding rate, severity mix, review backlog |
-| `GET /health` | Backends, model names, version, capabilities, chunk count |
+| `GET /health` | Public status and capability flags; backend detail with the administrator token |
 | `GET /ready` | 503 unless the database and vector store answer |
 
-Write endpoints (`/ingest`, `/analyze*`, `/review`) require
-`Authorization: Bearer <key>` when `VIGIL_API_KEY` is set. Reads stay open so
-health probes and dashboards work without a secret.
+Admin endpoints (`/ingest`, `/analyze`, `/analyze/events`, and
+`/reports/{id}/review`) require `Authorization: Bearer <key>` when
+`VIGIL_API_KEY` is set. `POST /analyze/image` stays public so visitors can try
+the detector, but anonymous results are previews and are never written to the
+audit trail. Reads stay open so health probes and dashboards work without a
+secret. In production, `/docs`, `/openapi.json`, and wildcard CORS are disabled,
+and `/analyze/image` is rate-limited per client.
 
 ---
 

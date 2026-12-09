@@ -47,20 +47,31 @@ def services(request: Request) -> Services:
     return request.app.state.services
 
 
-def require_api_key(request: Request) -> None:
-    """Optional bearer auth for write endpoints.
+def _bearer_token(request: Request) -> str:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token if scheme.lower() == "bearer" else ""
 
-    Off by default (local demo). Set `VIGIL_API_KEY` in a deployed environment
-    and every mutating route requires `Authorization: Bearer <key>`.
+
+def has_admin_access(request: Request) -> bool:
+    """True when the request carries the configured admin token.
+
+    An unconfigured token means this is a local, open workspace.
     """
     expected = services(request).settings.api_key
     if expected is None:
+        return True
+    return secrets.compare_digest(_bearer_token(request), expected.get_secret_value())
+
+
+def require_admin(request: Request) -> None:
+    """Protect every mutating route and any response that exposes internals."""
+    expected = services(request).settings.api_key
+    if expected is None:
         return
-    scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not secrets.compare_digest(token, expected.get_secret_value()):
+    if not secrets.compare_digest(_bearer_token(request), expected.get_secret_value()):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
-            "missing or invalid API key",
+            "administrator token required",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -71,6 +82,32 @@ def check_upload(size: int, limit_mb: int, label: str) -> None:
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"{label} exceeds the {limit_mb} MB upload limit",
         )
+
+
+def client_key(request: Request) -> str:
+    """Best-effort client identity for rate limiting behind a managed proxy."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",", 1)[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+# --------------------------------------------------------------------------- #
+# authentication
+# --------------------------------------------------------------------------- #
+@router.get("/auth/status")
+def auth_status(request: Request) -> dict[str, bool]:
+    """Tell the console whether this deployment requires an admin token."""
+    return {
+        "required": services(request).settings.api_key is not None,
+        "authenticated": has_admin_access(request),
+    }
+
+
+@router.get("/auth/me", dependencies=[Depends(require_admin)])
+def auth_me() -> dict[str, str]:
+    """Validate the bearer token without exposing any other configuration."""
+    return {"role": "admin"}
 
 
 # --------------------------------------------------------------------------- #
@@ -102,28 +139,37 @@ def health(request: Request) -> dict[str, object]:
     svc = services(request)
     from vigil.agent.graph import LANGGRAPH_AVAILABLE
 
-    return {
+    payload: dict[str, object] = {
         "status": "ok",
-        "env": svc.settings.env,
         "version": __version__,
-        "llm_backend": svc.settings.llm_backend,
-        "llm_model": svc.agent.deps.llm.model,
-        "embedding_backend": svc.settings.embedding_backend,
-        "embedding_model": svc.settings.embedding_model,
-        "vector_backend": svc.store.backend,
-        "vector_location": (
-            local_path(svc.settings.memory_store_path)
-            if svc.store.backend == "memory"
-            else "PostgreSQL (chunks table)"
-        ),
-        "database_backend": make_url(svc.settings.database_url).get_backend_name(),
-        "database_location": database_location(svc.settings.database_url),
-        "policies_location": local_path(svc.settings.policies_dir),
         "chunks": len(svc.store),
-        "detector_model": Path(svc.settings.yolo_model).name,
-        "langgraph": LANGGRAPH_AVAILABLE,
         "vision": yolo_available(),
+        "auth_required": svc.settings.api_key is not None,
     }
+    if not has_admin_access(request):
+        return payload
+
+    payload.update(
+        {
+            "env": svc.settings.env,
+            "llm_backend": svc.settings.llm_backend,
+            "llm_model": svc.agent.deps.llm.model,
+            "embedding_backend": svc.settings.embedding_backend,
+            "embedding_model": svc.settings.embedding_model,
+            "vector_backend": svc.store.backend,
+            "vector_location": (
+                local_path(svc.settings.memory_store_path)
+                if svc.store.backend == "memory"
+                else "PostgreSQL (chunks table)"
+            ),
+            "database_backend": make_url(svc.settings.database_url).get_backend_name(),
+            "database_location": database_location(svc.settings.database_url),
+            "policies_location": local_path(svc.settings.policies_dir),
+            "detector_model": Path(svc.settings.yolo_model).name,
+            "langgraph": LANGGRAPH_AVAILABLE,
+        }
+    )
+    return payload
 
 
 @router.get("/ready")
@@ -156,7 +202,7 @@ def ready(request: Request, response: Response) -> dict[str, object]:
 @router.post(
     "/ingest",
     response_model=IngestResult,
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_admin)],
 )
 async def ingest(
     request: Request,
@@ -198,7 +244,7 @@ def search(
 @router.post(
     "/analyze",
     response_model=list[IncidentReport],
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_admin)],
 )
 def analyze(request: Request, observations: FrameObservations) -> list[IncidentReport]:
     """Analyse a recorded frame observation with no detector in the loop."""
@@ -214,7 +260,7 @@ def analyze(request: Request, observations: FrameObservations) -> list[IncidentR
 @router.post(
     "/analyze/events",
     response_model=list[IncidentReport],
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_admin)],
 )
 def analyze_events(request: Request, events: list[SafetyEvent]) -> list[IncidentReport]:
     """Analyse pre-built events — used when the edge device owns event logic."""
@@ -226,13 +272,28 @@ def analyze_events(request: Request, events: list[SafetyEvent]) -> list[Incident
     return reports
 
 
-@router.post("/analyze/image", dependencies=[Depends(require_api_key)])
+@router.post("/analyze/image")
 async def analyze_image(
     request: Request,
     file: Annotated[UploadFile, File()],
     zones: Annotated[str | None, Form()] = None,
 ) -> dict[str, object]:
+    """Public preview endpoint; only an admin token persists the result.
+
+    Visitors can try the detector without a key, but nothing they upload is
+    written to the audit trail. That keeps the demo useful without letting
+    anonymous traffic mutate the incident log.
+    """
     svc = services(request)
+    limiter = request.app.state.analyze_limiter
+    key = client_key(request)
+    if not limiter.allow(key):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too many image analyses; try again later",
+            headers={"Retry-After": str(limiter.retry_after(key))},
+        )
+
     payload = await file.read()
     check_upload(len(payload), svc.settings.max_upload_mb, "image")
     if not yolo_available():
@@ -254,10 +315,13 @@ async def analyze_image(
 
     events = generate_events(observations, ppe_iou_threshold=svc.settings.ppe_iou_threshold)
     reports = [svc.agent.analyze(event) for event in events]
-    for event, report in zip(events, reports, strict=True):
-        svc.repo.save_event(event)
-        svc.repo.save_report(report)
+    saved = has_admin_access(request)
+    if saved:
+        for event, report in zip(events, reports, strict=True):
+            svc.repo.save_event(event)
+            svc.repo.save_report(report)
     return {
+        "saved": saved,
         "frame": observ_repr(observations),
         "detections": [detection.model_dump() for detection in observations.detections],
         "events": [event.model_dump() for event in events],
@@ -286,7 +350,7 @@ def get_report(request: Request, event_id: str) -> dict[str, object]:
     return {"report": report, "reviews": repo.reviews_for(event_id)}
 
 
-@router.post("/reports/{event_id}/review", dependencies=[Depends(require_api_key)])
+@router.post("/reports/{event_id}/review", dependencies=[Depends(require_admin)])
 def review(
     request: Request,
     event_id: str,

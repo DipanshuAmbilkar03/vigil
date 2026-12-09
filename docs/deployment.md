@@ -33,9 +33,11 @@ All settings use the `VIGIL_` prefix and can live in `.env`.
 | `VIGIL_OPENAI_API_KEY` / `VIGIL_ANTHROPIC_API_KEY` | unset | Required for real providers |
 | `VIGIL_EMBEDDING_BACKEND` | `hash` | `openai` in production |
 | `VIGIL_EMBEDDING_DIM` | `384` | Must match the model (`1536` for `text-embedding-3-small`) |
-| `VIGIL_API_KEY` | unset | When set, writes require `Authorization: Bearer <key>` |
-| `VIGIL_CORS_ORIGINS` | `*` | Comma-separated or JSON list |
+| `VIGIL_API_KEY` | unset | Admin token; protects policy ingestion, saved analyses, and review decisions |
+| `VIGIL_CORS_ORIGINS` | `*` | Comma-separated or JSON list; wildcard collapses to same-origin in production |
 | `VIGIL_MAX_UPLOAD_MB` | `15` | Applies to images and policy files |
+| `VIGIL_ANALYZE_RATE_LIMIT` | `60` | Public image previews allowed per client per window |
+| `VIGIL_ANALYZE_RATE_WINDOW_SECONDS` | `300` | Rate-limit window length |
 | `VIGIL_SKIP_INGEST` | `0` | The image seeds `data/policies` on boot; set `1` to manage it yourself |
 | `VIGIL_YOLO_MODEL` | `yolo11n.pt` | Point at the fine-tuned weights |
 | `VIGIL_YOLO_LABEL_MAP` | unset | `models/label_map.json` for the fine-tune |
@@ -73,9 +75,11 @@ SQLite is single-writer. Keep **one** uvicorn worker on SQLite. With Postgres,
 `--workers 2` is fine; each worker opens its own pool connection and its own
 pgvector connection.
 
-When `VIGIL_API_KEY` is set, the console asks for it under **API access** in the
-sidebar. The token stays in `sessionStorage`; it is never written to a cookie or
-a URL.
+When `VIGIL_API_KEY` is set, the console offers **Admin sign in** in the
+sidebar. Visitors can still browse incidents, search the policy library, and run
+non-persisting photo previews. The token unlocks policy ingestion, saving
+analyses, and review decisions; it stays in `sessionStorage` and is never written
+to a cookie or a URL.
 
 ## Option B — Docker Compose (Postgres + pgvector)
 
@@ -159,20 +163,35 @@ and serves the FastAPI app through `modal.asgi_app()`. It runs with 2 CPU and
 uv run --with 'modal>=1.0' modal token set \
   --token-id "$MODAL_TOKEN_ID" --token-secret "$MODAL_TOKEN_SECRET"
 
+# Admin token, injected at runtime and never baked into the image.
+uv run --with 'modal>=1.0' modal secret create vigil-admin \
+  VIGIL_API_KEY="$(openssl rand -hex 32)"
+
 uv run --with 'modal>=1.0' modal deploy deploy/modal/vigil_modal.py
 ```
+
+The `vigil-admin` Secret becomes `VIGIL_API_KEY` inside the container. Keep the
+generated token somewhere safe; it is the only credential that can add policies,
+save analyses, or record a review. Rotate it by updating the Secret and
+redeploying.
 
 The deploy prints the public URL. Verify it:
 
 ```bash
 BASE=https://<workspace>--vigil-web.<region>.modal.run
-curl -s "$BASE/health" | jq '{status,version,chunks,vision}'
+curl -s "$BASE/health" | jq '{status,version,chunks,vision,auth_required}'
 curl -s "$BASE/ready" | jq
 curl -s -o /dev/null -w '%{http_code}\n' "$BASE/app/"
 
+# Public preview: the report is returned but not persisted.
 curl -s -X POST "$BASE/analyze/image" \
   -F 'file=@data/samples/site-two-workers.jpg' | jq \
-  '{detections: (.detections|length), reports: (.reports|length)}'
+  '{saved, detections: (.detections|length), reports: (.reports|length)}'
+
+# Admin write: the same request with the token is saved.
+curl -s -X POST "$BASE/analyze/image" \
+  -H "Authorization: Bearer $VIGIL_API_KEY" \
+  -F 'file=@data/samples/site-two-workers.jpg' | jq '{saved}'
 ```
 
 Expected on the bundled sample: 7 detections and 3 grounded reports. The
@@ -183,9 +202,13 @@ review history.
 
 Notes:
 
-- Leave `VIGIL_API_KEY` unset for a public try-it demo. Writes are then open;
-  set the key for anything beyond a demo.
-- The free deployment has no provider key, so `VIGIL_LLM_BACKEND` stays `fake`
+- `VIGIL_API_KEY` comes from the `vigil-admin` Secret. Visitors keep read-only
+  browsing and preview-only detection; without a token, `/ingest`, `/analyze`,
+  `/analyze/events`, and `/reports/{id}/review` return 401.
+- The public `/health` response is redacted. Backend names and storage paths
+  require the administrator token.
+- In production `/docs`, `/redoc`, and `/openapi.json` are disabled, wildcard
+  CORS collapses to same-origin, and image previews are rate-limited in-process.
   and report prose is deterministic. Detection, retrieval, grounding
   verification, severity rules, and review are unchanged.
 - The Volume stores only the audit trail and policy index. Uploaded photos are
@@ -201,9 +224,9 @@ Notes:
 pushed:
 
 ```bash
-git tag v1.4.0
-git push origin v1.4.0
-# -> ghcr.io/<owner>/vigil:v1.4.0 and :latest
+git tag v1.5.0
+git push origin v1.5.0
+# -> ghcr.io/<owner>/vigil:v1.5.0 and :latest
 ```
 
 Then:
@@ -213,7 +236,7 @@ docker run -d --name vigil -p 8000:8000 \
   -v "$PWD/models:/app/models:ro" \
   -v vigil-data:/app/data \
   -e VIGIL_API_KEY=... \
-  ghcr.io/<owner>/vigil:v1.4.0
+  ghcr.io/<owner>/vigil:v1.5.0
 ```
 
 The image seeds `data/policies` on boot and exposes `/ready`; `vigil-data` keeps
@@ -227,11 +250,11 @@ reference (`v1.3.0` in `Dockerfile` and `deploy/modal/vigil_modal.py`). Later
 code releases only need notes and, optionally, refreshed metrics:
 
 ```bash
-git tag -a v1.4.0 -m "v1.4.0 — safety operations console"
-git push origin v1.4.0
-gh release create v1.4.0 models/vigil_metrics.json \
-  --title "v1.4.0 — safety operations console" \
-  --notes "Live demo, review workflow, and Modal deployment."
+git tag -a v1.5.0 -m "v1.5.0 — admin-gated live deployment"
+git push origin v1.5.0
+gh release create v1.5.0 models/vigil_metrics.json \
+  --title "v1.5.0 — admin-gated live deployment" \
+  --notes "Administrator-only ingestion and review, redacted health, production hardening."
 ```
 
 The tag starts the GHCR build. CI runs on `main`; if you publish under a
@@ -267,10 +290,15 @@ redistributing the weights.
 
 ## Security checklist
 
-- [ ] `VIGIL_API_KEY` set, passed as `Authorization: Bearer`
-- [ ] `VIGIL_CORS_ORIGINS` restricted to the real frontend origin
+- [x] `VIGIL_API_KEY` set as a platform secret, passed as `Authorization: Bearer`
+- [x] Admin routes reject anonymous callers; public image analysis does not persist
+- [x] `/health` redacts backend and storage detail unless the admin token is present
+- [x] `/docs`, `/redoc`, and `/openapi.json` disabled in production
+- [x] Wildcard CORS collapsed to same-origin in production
+- [x] Security headers and a restrictive CSP applied by the app
+- [x] `/analyze/image` rate-limited in-process per client
+- [ ] `VIGIL_CORS_ORIGINS` restricted to the real frontend origin when using a separate frontend
 - [ ] TLS terminated in front of the app
-- [ ] Rate limit `/analyze/image` at the proxy (it is CPU-bound)
 - [ ] Postgres not published publicly (compose binds to `127.0.0.1`)
 - [ ] Upload limit kept at 15 MB or lower
 - [ ] No `.env`, keys, or weights committed
@@ -284,6 +312,7 @@ redistributing the weights.
 | `/ready` 503 | Postgres not up yet, or wrong `VIGIL_DATABASE_URL` |
 | `/analyze/image` 501 | image built with `VIGIL_VISION=0` |
 | `/analyze/image` 500, "could not read image" | corrupt/unsupported upload |
-| `/analyze/image` 401 | `VIGIL_API_KEY` set; send the bearer token |
+| `/ingest` or `/analyze` 401 | `VIGIL_API_KEY` set; send the bearer token |
+| `/analyze/image` 429 | public preview rate limit reached for this client |
 | Empty `reports` on a photo | COCO `yolo11n.pt` is still configured (it has no PPE classes) |
 | `pgvector` extension missing | use the `pgvector/pgvector` image, not plain `postgres` |

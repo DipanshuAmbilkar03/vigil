@@ -26,6 +26,7 @@ const state = {
   filters: { query: "", severity: "", hazard: "", needsReview: false },
   session: { frames: [], activeId: null, running: false, showAll: false, seq: 0 },
   policy: { query: "", loaded: false, token: 0, body: null },
+  auth: { required: false, admin: false },
 };
 
 const el = (tag, className, text) => {
@@ -205,7 +206,11 @@ async function api(path, options = {}) {
   if (!response.ok) {
     if (response.status === 401) {
       openDialog($("api-key-dialog"));
-      throw new Error("This deployment requires an API key. Open API access in the sidebar.");
+      throw new Error(
+        apiKey()
+          ? "That administrator token was not accepted. Check it under Admin sign in."
+          : "Administrator access required. Add the token under Admin sign in.",
+      );
     }
     const detail = body && typeof body === "object" ? body.detail : null;
     const message =
@@ -218,6 +223,69 @@ async function api(path, options = {}) {
   }
 
   return body;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Administrator access                                                       */
+/* -------------------------------------------------------------------------- */
+
+function setAuthStatus(message, kind = "") {
+  const node = $("api-key-status");
+  if (!node) return;
+  node.textContent = message;
+  node.classList.remove("ok", "error");
+  if (kind) node.classList.add(kind);
+}
+
+function applyAuthUi() {
+  const admin = state.auth.admin;
+  const label = $("api-access-label");
+  if (label) label.textContent = admin ? "Admin connected" : "Admin sign in";
+  $("api-access")?.classList.toggle("is-admin", admin);
+  for (const node of $$("[data-admin-only]")) node.hidden = !admin;
+}
+
+async function loadAuth() {
+  try {
+    const status = await api("/auth/status");
+    state.auth.required = Boolean(status.required);
+    state.auth.admin = Boolean(status.authenticated);
+  } catch (error) {
+    state.auth.admin = false;
+    console.error(error);
+  }
+  applyAuthUi();
+  return state.auth;
+}
+
+async function validateToken() {
+  setAuthStatus("Checking token…");
+  try {
+    const status = await api("/auth/status");
+    state.auth.required = Boolean(status.required);
+    state.auth.admin = Boolean(status.authenticated);
+    applyAuthUi();
+    if (state.auth.admin) {
+      setAuthStatus(
+        state.auth.required ? "Administrator access connected." : "This deployment has no admin token set.",
+        "ok",
+      );
+      await loadHealth();
+      const detail = $("detail-body");
+      if ($("report-dialog")?.open && detail?.dataset.eventId) {
+        await openReport(detail.dataset.eventId, { keepOpen: true });
+      }
+    } else {
+      setAuthStatus(
+        apiKey() ? "That token was not accepted." : "Enter the administrator token.",
+        apiKey() ? "error" : "",
+      );
+    }
+  } catch (error) {
+    state.auth.admin = false;
+    applyAuthUi();
+    setAuthStatus(error.message || "Could not check the token.", "error");
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -427,11 +495,12 @@ function renderSessionStatus() {
   }
 
   const reports = done.reduce((total, frame) => total + (frame.result?.reports?.length || 0), 0);
+  const previewOnly = done.some((frame) => frame.result?.saved === false);
   const base = `${plural(done.length, "photo")} analyzed · ${plural(reports, "finding")}`;
   if (failed.length) {
     setStatus(`${base} · ${failed.length} failed`, true);
   } else {
-    setStatus(base);
+    setStatus(`${base}${previewOnly ? " · preview only" : ""}`);
   }
 }
 
@@ -695,9 +764,12 @@ function renderSessionSummary(reports, done) {
   const critical = counts.critical || 0;
   const high = counts.high || 0;
   const urgent = critical + high;
+  const saved = done.every((frame) => frame.result?.saved !== false);
 
   let kicker = "No urgent findings";
-  let headline = `${plural(reports.length, "finding")} recorded for the audit trail`;
+  let headline = saved
+    ? `${plural(reports.length, "finding")} recorded for the audit trail`
+    : `${plural(reports.length, "finding")} found in this preview`;
   if (critical && high) {
     kicker = "Action needed";
     headline = `${plural(urgent, "critical or high-severity finding")} need attention`;
@@ -713,10 +785,11 @@ function renderSessionSummary(reports, done) {
   }
 
   const copy = el("div", "session-summary-copy");
+  const scope = `${plural(reports.length, "finding")} in ${plural(done.length, "photo")}`;
   copy.append(
     el("span", `session-kicker${urgent ? " urgent" : ""}`, kicker),
     el("h3", null, headline),
-    el("p", null, `${plural(reports.length, "finding")} in ${plural(done.length, "photo")}.`),
+    el("p", null, saved ? `${scope}.` : `${scope} · not saved (admin sign-in required).`),
   );
 
   const side = el("div", "session-summary-side");
@@ -742,6 +815,7 @@ function renderSessionSummary(reports, done) {
     counts.medium || 0,
     counts.low || 0,
     pending,
+    saved ? 1 : 0,
   ].join(":");
   node.replaceChildren(copy, side);
   node.hidden = false;
@@ -807,13 +881,15 @@ function renderSessionReports() {
     return;
   }
 
-  const sorted = [...reports].sort(
-    (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9),
+  const sorted = [...scoped].sort(
+    (a, b) => (SEVERITY_ORDER[a.report.severity] ?? 9) - (SEVERITY_ORDER[b.report.severity] ?? 9),
   );
-  for (const report of sorted) container.append(reportCard(report));
+  for (const { report, frame } of sorted) {
+    container.append(reportCard(report, frame.result?.saved !== false));
+  }
   revealList(
     container,
-    `reports:${sorted.map((report) => report.event_id || report.frame_ref).join("|")}`,
+    `reports:${sorted.map(({ report }) => report.event_id || report.frame_ref).join("|")}`,
   );
 }
 
@@ -829,7 +905,7 @@ function incidentSummary(report) {
   return text;
 }
 
-function reportCard(report) {
+function reportCard(report, saved = true) {
   const card = el("article", `report sev-${report.severity}`);
   const top = el("div", "report-top");
   top.append(
@@ -905,13 +981,20 @@ function reportCard(report) {
   card.append(details);
 
   const foot = el("div", "report-foot");
-  const open = el("button", "report-link", "Open incident →");
+  const open = el("button", "report-link", saved ? "Open incident →" : "Admin sign in to save →");
   open.type = "button";
   open.addEventListener("click", () => {
+    if (!saved) {
+      openDialog($("api-key-dialog"));
+      return;
+    }
     navigate("reports");
     openReport(report.event_id);
   });
   foot.append(open);
+  if (!saved) {
+    card.append(el("p", "muted preview-note", "Preview only — this finding is not in the incident log."));
+  }
   card.append(foot);
   return card;
 }
@@ -1302,6 +1385,17 @@ function buildReviewShell(report, reviews) {
     ),
   );
 
+  if (!state.auth.admin) {
+    const locked = el("div", "review-locked");
+    const copy = el("p", null, "Review decisions are restricted to the administrator. Sign in to approve, reject, or escalate this finding.");
+    const unlock = el("button", "btn btn-secondary btn-sm", "Admin sign in");
+    unlock.type = "button";
+    unlock.addEventListener("click", () => openDialog($("api-key-dialog")));
+    locked.append(copy, unlock);
+    shell.append(locked);
+    return shell;
+  }
+
   const form = el("form", "review-form");
 
   const reviewer = el("input");
@@ -1408,6 +1502,7 @@ function renderReportDetail(body) {
 
   const container = $("detail-body");
   container.replaceChildren();
+  container.dataset.eventId = report.event_id;
   $("detail-title").textContent = report.hazard_label;
   const title = el("h2", "detail-heading", report.hazard_label);
   append(
@@ -1903,11 +1998,26 @@ function wireDialogs() {
 function initAuth() {
   const field = $("api-key");
   field.value = sessionStorage.getItem(API_KEY_STORAGE) || "";
+  let timer = 0;
   field.addEventListener("input", () => {
     const value = field.value.trim();
     if (value) sessionStorage.setItem(API_KEY_STORAGE, value);
     else sessionStorage.removeItem(API_KEY_STORAGE);
+    clearTimeout(timer);
+    setAuthStatus(value ? "Checking token…" : "No token entered.");
+    timer = setTimeout(validateToken, 450);
   });
+  field.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    clearTimeout(timer);
+    validateToken();
+  });
+  setAuthStatus(
+    field.value
+      ? "Stored for this tab. Verifying…"
+      : "Visitors can browse and preview without a token.",
+  );
 }
 
 function init() {
@@ -1920,6 +2030,7 @@ function init() {
   $("theme-toggle")?.addEventListener("click", toggleTheme);
   syncThemeButton();
 
+  loadAuth();
   loadHealth();
   loadStats();
   showView(readView());

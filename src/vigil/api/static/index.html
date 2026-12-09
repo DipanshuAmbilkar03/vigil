@@ -158,9 +158,9 @@
         </nav>
 
         <div class="sidebar-foot">
-          <button class="sidebar-action" type="button" data-open-dialog="api-key-dialog">
+          <button id="api-access" class="sidebar-action admin-action" type="button" data-open-dialog="api-key-dialog">
             <svg class="icon"><use href="#i-lock"></use></svg>
-            <span>API access</span>
+            <span id="api-access-label">Admin sign in</span>
           </button>
           <button id="theme-toggle" class="sidebar-action" type="button" aria-label="Switch to dark mode">
             <svg class="icon"><use id="theme-icon" href="#i-moon"></use></svg>
@@ -344,7 +344,7 @@
                 <p class="page-summary"><span id="policy-chunks">—</span> clauses indexed</p>
               </div>
               <div class="page-actions">
-                <button class="btn btn-secondary" type="button" data-open-dialog="ingest-dialog">
+                <button class="btn btn-secondary" type="button" data-open-dialog="ingest-dialog" data-admin-only hidden>
                   <svg class="icon"><use href="#i-file"></use></svg>
                   Add documents
                 </button>
@@ -405,20 +405,21 @@
 
     <dialog id="api-key-dialog" class="dialog api-dialog" aria-labelledby="api-key-title">
       <div class="dialog-head">
-        <h2 id="api-key-title">API access</h2>
-        <button class="icon-button" type="button" data-close="api-key-dialog" aria-label="Close API access">
+        <h2 id="api-key-title">Administrator access</h2>
+        <button class="icon-button" type="button" data-close="api-key-dialog" aria-label="Close administrator access">
           <svg class="icon"><use href="#i-x"></use></svg>
         </button>
       </div>
       <div class="dialog-body">
         <p class="help-text">
-          Only needed when this deployment requires a bearer token. The key stays in this browser tab and is never saved to the incident log.
+          Visitors can browse incidents, search the policy library, and run photo previews. Saving an analysis, adding policy documents, or recording a review decision requires the administrator token.
         </p>
-        <label for="api-key">Bearer token</label>
-        <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a token" />
+        <label for="api-key">Administrator token</label>
+        <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token" />
+        <p id="api-key-status" class="hint" role="status"></p>
       </div>
       <div class="dialog-foot dialog-foot-row">
-        <span>Leave this blank for a local, unprotected workspace.</span>
+        <span>The token stays in this browser tab for the session and is never written to the incident log.</span>
         <button class="btn btn-secondary btn-sm" type="button" data-close="api-key-dialog">Done</button>
       </div>
     </dialog>

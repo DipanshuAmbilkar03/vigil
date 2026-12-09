@@ -54,9 +54,13 @@ class Settings(BaseSettings):
     # JSON list or comma-separated. `*` is fine for local dev; set explicit
     # origins in production.
     cors_origins: Annotated[list[str], NoDecode] = ["*"]
-    # When set, every write endpoint requires `Authorization: Bearer <key>`.
+    # When set, every admin route requires `Authorization: Bearer <key>`.
+    # Public visitors can still browse reports and run non-persisting previews.
     api_key: SecretStr | None = None
     max_upload_mb: int = Field(default=15, ge=1, le=100)
+    # CPU-bound image previews are cheap to spam, so cap them per client.
+    analyze_rate_limit: int = Field(default=60, ge=1, le=1000)
+    analyze_rate_window_seconds: int = Field(default=300, ge=1)
 
     @field_validator("api_key", "yolo_label_map", mode="before")
     @classmethod
