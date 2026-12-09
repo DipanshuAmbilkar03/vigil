@@ -2,14 +2,20 @@
 
 Copy the bullets, keep the numbers, and be ready to defend each one.
 
-## Project line
+## Resume entry
 
-**Vigil — Vision-grounded safety compliance copilot** · Python, FastAPI,
-LangGraph, YOLO11s, pgvector, Docker
-Turns construction-site images into policy-cited incident drafts where every
-claim cites a verified policy clause.
+**Vigil — Vision-Grounded Safety Compliance Copilot**
+AI/ML Engineer — Solo Project · Dec 2026 – Present
 [Live demo](https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/) ·
 [Source](https://github.com/DipanshuAmbilkar03/vigil)
+
+Turns construction-site images into policy-cited incident drafts where every
+claim cites a verified policy clause. Fine-tuned YOLO11s detector, hybrid
+retrieval over the policy corpus, citation verification, and a human-in-the-loop
+review queue, deployed as a public scale-to-zero FastAPI service.
+
+**Tech:** Python, FastAPI, PyTorch, YOLO11s, LangGraph, pgvector, SQLAlchemy,
+Docker, Modal, GitHub Actions
 
 ## Bullets
 
