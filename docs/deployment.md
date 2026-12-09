@@ -98,8 +98,11 @@ VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
 VIGIL_YOLO_LABEL_MAP=models/label_map.json
 ```
 
-Weights are gitignored and mounted from the host. Download them from the GitHub
-release (or your Kaggle output) into `models/` first.
+Weights are gitignored. The Docker image downloads the release artifacts into
+`/app/models` and verifies their SHA-256 at build time, so a managed platform
+needs no model volume. Compose still mounts `./models` read-only so a locally
+retrained checkpoint can override the baked weights; download the release
+artifacts into `models/` first, or remove that mount.
 
 Slim reasoning-only image:
 
@@ -114,6 +117,9 @@ Any platform that runs a Dockerfile works (Render, Railway, Fly.io, ECS):
 - Port **8000**, health check **`/ready`**.
 - At least **1 GB** RAM for the vision image (torch + YOLO11s); 2 GB is
   comfortable.
+- The image is self-contained: it downloads the release weights and label map
+  into `/app/models` and checks their SHA-256 during the build. No model volume
+  is required.
 - Mount a volume for SQLite, or use managed Postgres with the `vector`
   extension. `PgVectorStore` creates the extension and table on first connect.
 - Set `VIGIL_API_KEY` and `VIGIL_CORS_ORIGINS`; terminate TLS at the platform.
@@ -127,6 +133,24 @@ fly launch --no-deploy --dockerfile Dockerfile
 fly secrets set VIGIL_API_KEY=... VIGIL_LLM_BACKEND=openai VIGIL_OPENAI_API_KEY=...
 fly deploy
 ```
+
+## Option D — Hugging Face Spaces (free Docker demo)
+
+A Docker Space is the cheapest public demo: CPU basic gives 2 vCPU and 16 GB
+RAM, which is enough for CPU torch + YOLO11s. The Space builds the repository
+Dockerfile, so the image fetches and checksums the release weights itself.
+
+```bash
+# One-time: create a free Hugging Face account and a write token.
+# https://huggingface.co/settings/tokens
+HF_TOKEN=hf_... uv run --with huggingface_hub python scripts/deploy_hf_space.py
+```
+
+The script stages only the code, policies, and Docker files; it creates
+`<your-username>/vigil` and prints the Space URL. The Space uses ephemeral
+SQLite, so incidents reset on restart. Leave `VIGIL_API_KEY` unset for a public
+try-it demo; set it if you want only you to write. The staged README carries the
+Space metadata and the demo-scope disclosure.
 
 ## Publishing the image
 

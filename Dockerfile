@@ -14,11 +14,37 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN pip install --no-cache-dir "uv==${UV_VERSION}"
 
 # PyTorch CPU wheels link against the GNU OpenMP runtime; slim omits it.
+# curl is used to fetch the release weights at build time.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 \
+    && apt-get install -y --no-install-recommends libgomp1 curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+# Vision (YOLO + CPU torch) is on by default so /analyze/image and the console
+# work in the container. Slim reasoning-only image:
+#   docker build --build-arg VIGIL_VISION=0 .
+ARG VIGIL_VISION=1
+
+# The fine-tuned weights are release artifacts, not repository files. Baking
+# them into the image keeps managed-platform deploys self-contained; the
+# checksums pin the exact artifacts.
+ARG VIGIL_MODELS_BASE=https://github.com/DipanshuAmbilkar03/vigil/releases/download/v1.3.0
+ARG VIGIL_MODEL_SHA256=eb8a96f341b673a2af4740ab26fa31e4355e91907a91d69bc460d813cc86de57
+ARG VIGIL_LABEL_MAP_SHA256=b86a7146242f53d9bade0441632a197d4c98fc165a4133fd20af1bf52743ecba
+
+RUN if [ "$VIGIL_VISION" = "1" ]; then \
+        mkdir -p /app/models \
+        && curl -fsSL "$VIGIL_MODELS_BASE/vigil-ppe-yolo11s.pt" \
+            -o /app/models/vigil-ppe-yolo11s.pt \
+        && echo "$VIGIL_MODEL_SHA256  /app/models/vigil-ppe-yolo11s.pt" | sha256sum -c - \
+        && curl -fsSL "$VIGIL_MODELS_BASE/label_map.json" \
+            -o /app/models/label_map.json \
+        && echo "$VIGIL_LABEL_MAP_SHA256  /app/models/label_map.json" | sha256sum -c -; \
+    fi
+
+ENV VIGIL_YOLO_MODEL=/app/models/vigil-ppe-yolo11s.pt \
+    VIGIL_YOLO_LABEL_MAP=/app/models/label_map.json
 
 # Dependency layer first: code changes don't invalidate the install.
 COPY pyproject.toml uv.lock README.md ./
@@ -30,10 +56,6 @@ COPY evals ./evals
 COPY docker-entrypoint.sh /usr/local/bin/vigil-entrypoint
 RUN chmod +x /usr/local/bin/vigil-entrypoint
 
-# Vision (YOLO + CPU torch) is on by default so /analyze/image and the console
-# work in the container. Slim reasoning-only image:
-#   docker build --build-arg VIGIL_VISION=0 .
-ARG VIGIL_VISION=1
 RUN if [ "$VIGIL_VISION" = "1" ]; then \
         uv sync --frozen --no-dev --extra vision --no-install-package opencv-python; \
     else \

@@ -1,7 +1,7 @@
 # Vigil
 
-**Vision-grounded safety compliance copilot.** Turns site footage into cited,
-audit-ready incident reports in seconds.
+**Vision-grounded safety compliance copilot.** Turns site photos into
+policy-cited incident drafts in seconds.
 
 ```
 footage ──► YOLO + OpenCV ──► structured hazard event
@@ -430,12 +430,12 @@ that container smoke test, and publishes to GHCR through
 
 ## Scope
 
-**In:** single-frame and recorded-video analysis, policy grounding, severity
-assessment, audit trail, human review.
+**In:** single-frame image analysis, policy grounding, severity assessment,
+audit trail, human review.
 
-**Out:** live multi-camera ingest, identity recognition (deliberately excluded
-on privacy grounds), model training from scratch, legal advice. Vigil assists a
-reviewer; it does not replace sign-off.
+**Out:** live or recorded video tracking, live multi-camera ingest, identity
+recognition (deliberately excluded on privacy grounds), model training from
+scratch, legal advice. Vigil assists a reviewer; it does not replace sign-off.
 
 The bundled policy corpus is **synthetic** (`HCS-*`, `TMP-*`). It is shaped like
 a real manual so the retrieval behaviour is representative. Point the ingester
