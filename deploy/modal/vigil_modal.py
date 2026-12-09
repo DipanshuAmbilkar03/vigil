@@ -7,9 +7,10 @@ Usage:
 
 The image downloads the fine-tuned YOLO weights from the GitHub release and
 checks their SHA-256 at build time. A Modal Volume keeps the SQLite audit trail
-and the policy index across cold starts. The `vigil-admin` Secret supplies
-`VIGIL_API_KEY`, so only the operator can add policies, save analyses, or record
-review decisions; visitors get read-only browsing and preview-only detection.
+and the policy index across cold starts. The `vigil-admin` Secret supplies the
+administrator password and session signer, so only the operator can sign in to
+add policies, save analyses, or record review decisions; visitors get read-only
+browsing and preview-only detection.
 The app has no LLM API key, so report prose uses the deterministic offline
 responder; detection, retrieval, citation verification, severity rules, and the
 review workflow all run for real.

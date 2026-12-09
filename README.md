@@ -220,7 +220,7 @@ The SQLite database has three tables: `events` (the structured observation),
 `reviews` (an append-only human decision history). `/stats` reads aggregate
 counts from those tables; `/reports` and `/reports/{id}` read the audit trail.
 The policy index is rebuilt by `vigil ingest`, or on container boot when the
-store is empty. With the administrator token, `GET /health` also returns
+store is empty. For a signed-in administrator, `GET /health` also returns
 `database_location`, `vector_location`, and `policies_location` for operators
 who need to inspect the running service; anonymous callers only see status,
 version, capability flags, and the chunk count.
@@ -236,11 +236,13 @@ sqlite3 vigil.db 'select event_id, hazard, captured_at from reports order by cap
 A 60-second recording plan, with the exact numbers to quote, is in
 [`docs/demo-script.md`](docs/demo-script.md).
 
-If the server sets `VIGIL_API_KEY`, open **Admin sign in** in the sidebar and
-paste the token. It is kept in `sessionStorage` for that tab only. Visitors can
-browse incidents, search policies, and run photo previews; the token unlocks
-saving analyses, adding policy documents, and recording review decisions. The
-local console needs no key.
+If the server sets `VIGIL_ADMIN_PASSWORD`, open **Admin sign in** in the sidebar
+and enter the password. The server returns a signed HttpOnly session cookie, so
+the password is never stored in page scripts or `localStorage`. Visitors can
+browse incidents, search policies, upload photos, and see results; signing in
+unlocks saving analyses, adding policy documents, and recording review
+decisions. The local console needs no credential. `VIGIL_API_KEY` remains
+available as an optional bearer token for automation and CI.
 
 > Legacy `/demo` URLs redirect (308) to `/app`, preserving the query string.
 
@@ -299,20 +301,21 @@ training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
 | `POST /ingest` | Upload policy documents (`.md`, `.txt`, `.pdf`) |
 | `GET /search?q=` | Inspect retrieval directly |
 | `POST /analyze` | Analyse a recorded frame observation (no GPU needed) |
-| `POST /analyze/image` | Public detector preview; saves only with the administrator token |
+| `POST /analyze/image` | Public detector preview; saves only for an administrator |
 | `GET /reports` | List reports, filter with `?needs_review=true` |
 | `POST /reports/{id}/review` | Record `approved`, `rejected`, or `escalated`; escalate keeps the queue open |
 | `GET /stats` | Grounding rate, severity mix, review backlog |
-| `GET /health` | Public status and capability flags; backend detail with the administrator token |
+| `GET /health` | Public status and capability flags; backend detail for an administrator |
 | `GET /ready` | 503 unless the database and vector store answer |
 
 Admin endpoints (`/ingest`, `/analyze`, `/analyze/events`, and
-`/reports/{id}/review`) require `Authorization: Bearer <key>` when
-`VIGIL_API_KEY` is set. `POST /analyze/image` stays public so visitors can try
-the detector, but anonymous results are previews and are never written to the
-audit trail. Reads stay open so health probes and dashboards work without a
-secret. In production, `/docs`, `/openapi.json`, and wildcard CORS are disabled,
-and `/analyze/image` is rate-limited per client.
+`/reports/{id}/review`) require a signed-in session cookie or
+`Authorization: Bearer <key>` when `VIGIL_ADMIN_PASSWORD` or `VIGIL_API_KEY` is
+set. `POST /analyze/image` stays public so visitors can try the detector, but
+anonymous results are previews and are never written to the incident log. Reads
+stay open so health probes and dashboards work without a secret. In production,
+`/docs`, `/openapi.json`, and wildcard CORS are disabled, and
+`/analyze/image` is rate-limited per client.
 
 ---
 
@@ -425,7 +428,7 @@ an in-process vector index; two environment variables switch it to Postgres +
 pgvector.
 
 ```bash
-cp .env.example .env          # set VIGIL_API_KEY and, for real models, provider keys
+cp .env.example .env          # set VIGIL_ADMIN_PASSWORD and, for real models, provider keys
 docker compose up -d --build
 curl -s localhost:8000/ready
 ```

@@ -158,7 +158,7 @@
         </nav>
 
         <div class="sidebar-foot">
-          <button id="api-access" class="sidebar-action admin-action" type="button" data-open-dialog="api-key-dialog">
+          <button id="api-access" class="sidebar-action admin-action" type="button">
             <svg class="icon"><use href="#i-lock"></use></svg>
             <span id="api-access-label">Admin sign in</span>
           </button>
@@ -211,17 +211,17 @@
                   <button id="clear-session" class="text-button" type="button" hidden>Start over</button>
                 </div>
                 <div class="panel-body frame-body">
-                  <input id="file" type="file" accept="image/*" multiple hidden aria-label="Photo files" />
+                  <input id="file" class="sr-only" type="file" accept="image/*" multiple aria-label="Photo files" />
 
                   <div id="drop" class="dropzone">
                     <span class="dropzone-icon"><svg class="icon"><use href="#i-photo"></use></svg></span>
                     <h3>Upload a site photo</h3>
                     <p>JPG, PNG, or WebP up to 15 MB</p>
                     <div class="dropzone-actions">
-                      <button id="upload" class="btn btn-primary" type="button">
+                      <label id="upload" class="btn btn-primary" for="file" role="button" tabindex="0">
                         <svg class="icon"><use href="#i-upload"></use></svg>
                         Choose photo
-                      </button>
+                      </label>
                       <button id="sample" class="btn btn-secondary" type="button">Use sample</button>
                     </div>
                     <p class="dropzone-note">
@@ -238,10 +238,10 @@
                       <canvas id="overlay" aria-hidden="true"></canvas>
                     </div>
                     <figcaption>
-                      <button id="replace" class="btn btn-secondary btn-sm" type="button">
+                      <label id="replace" class="btn btn-secondary btn-sm" for="file" role="button" tabindex="0">
                         <svg class="icon"><use href="#i-photo"></use></svg>
                         Add another photo
-                      </button>
+                      </label>
                     </figcaption>
                   </figure>
 
@@ -403,24 +403,32 @@
       <div id="detail-body" class="dialog-body"></div>
     </dialog>
 
-    <dialog id="api-key-dialog" class="dialog api-dialog" aria-labelledby="api-key-title">
+    <dialog id="admin-dialog" class="dialog admin-dialog" aria-labelledby="admin-title">
       <div class="dialog-head">
-        <h2 id="api-key-title">Administrator access</h2>
-        <button class="icon-button" type="button" data-close="api-key-dialog" aria-label="Close administrator access">
+        <h2 id="admin-title">Administrator sign in</h2>
+        <button class="icon-button" type="button" data-close="admin-dialog" aria-label="Close administrator sign in">
           <svg class="icon"><use href="#i-x"></use></svg>
         </button>
       </div>
       <div class="dialog-body">
         <p class="help-text">
-          Visitors can browse incidents, search the policy library, and run photo previews. Saving an analysis, adding policy documents, or recording a review decision requires the administrator token.
+          Visitors can browse incidents, search the policy library, and analyze photos. Signing in lets you save analyses, add policy documents, and record review decisions.
         </p>
-        <label for="api-key">Administrator token</label>
-        <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token" />
-        <p id="api-key-status" class="hint" role="status"></p>
+        <form id="admin-form" class="admin-form">
+          <label for="admin-password">Password</label>
+          <input id="admin-password" type="password" autocomplete="current-password" spellcheck="false" required />
+          <p id="admin-status" class="hint" role="status"></p>
+          <button id="admin-signin" class="btn btn-primary" type="submit">Sign in</button>
+        </form>
+        <div id="admin-session" class="admin-session" hidden>
+          <p class="help-text">You are signed in on this browser. The session ends automatically, or you can sign out now.</p>
+          <button id="admin-signout" class="btn btn-secondary" type="button">Sign out</button>
+        </div>
+        <p id="admin-note" class="hint" hidden></p>
       </div>
       <div class="dialog-foot dialog-foot-row">
-        <span>The token stays in this browser tab for the session and is never written to the incident log.</span>
-        <button class="btn btn-secondary btn-sm" type="button" data-close="api-key-dialog">Done</button>
+        <span>The session uses a signed HttpOnly cookie and is never written to the incident log.</span>
+        <button class="btn btn-secondary btn-sm" type="button" data-close="admin-dialog">Close</button>
       </div>
     </dialog>
 

@@ -54,15 +54,20 @@ class Settings(BaseSettings):
     # JSON list or comma-separated. `*` is fine for local dev; set explicit
     # origins in production.
     cors_origins: Annotated[list[str], NoDecode] = ["*"]
-    # When set, every admin route requires `Authorization: Bearer <key>`.
-    # Public visitors can still browse reports and run non-persisting previews.
+    # When set, every admin route requires a bearer token or an admin session.
+    # Public visitors can still upload photos and see non-persisting previews.
     api_key: SecretStr | None = None
+    admin_password: SecretStr | None = None
+    session_secret: SecretStr | None = None
+    auth_session_hours: int = Field(default=8, ge=1, le=168)
     max_upload_mb: int = Field(default=15, ge=1, le=100)
     # CPU-bound image previews are cheap to spam, so cap them per client.
     analyze_rate_limit: int = Field(default=60, ge=1, le=1000)
     analyze_rate_window_seconds: int = Field(default=300, ge=1)
+    login_rate_limit: int = Field(default=10, ge=1, le=100)
+    login_rate_window_seconds: int = Field(default=900, ge=1)
 
-    @field_validator("api_key", "yolo_label_map", mode="before")
+    @field_validator("api_key", "admin_password", "session_secret", "yolo_label_map", mode="before")
     @classmethod
     def _blank_is_none(cls, value: Any) -> Any:
         # docker compose passes unset env vars as ""; treat that as "not set".
@@ -77,6 +82,11 @@ class Settings(BaseSettings):
                 return json.loads(raw)
             return [item.strip() for item in raw.split(",") if item.strip()]
         return value
+
+    @property
+    def auth_required(self) -> bool:
+        """True when at least one admin credential is configured."""
+        return self.admin_password is not None or self.api_key is not None
 
     @property
     def policies_dir(self) -> Path:

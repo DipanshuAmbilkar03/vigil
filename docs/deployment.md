@@ -33,7 +33,12 @@ All settings use the `VIGIL_` prefix and can live in `.env`.
 | `VIGIL_OPENAI_API_KEY` / `VIGIL_ANTHROPIC_API_KEY` | unset | Required for real providers |
 | `VIGIL_EMBEDDING_BACKEND` | `hash` | `openai` in production |
 | `VIGIL_EMBEDDING_DIM` | `384` | Must match the model (`1536` for `text-embedding-3-small`) |
-| `VIGIL_API_KEY` | unset | Admin token; protects policy ingestion, saved analyses, and review decisions |
+| `VIGIL_ADMIN_PASSWORD` | unset | Enables password sign-in for the console; protects policy ingestion, saved analyses, and reviews |
+| `VIGIL_SESSION_SECRET` | derived | Signs the HttpOnly session cookie; set an explicit random value in deployments |
+| `VIGIL_AUTH_SESSION_HOURS` | `8` | Session lifetime before the console asks for the password again |
+| `VIGIL_API_KEY` | unset | Optional automation token with the same privileges as the password |
+| `VIGIL_LOGIN_RATE_LIMIT` | `10` | Sign-in attempts allowed per client per window |
+| `VIGIL_LOGIN_RATE_WINDOW_SECONDS` | `900` | Sign-in rate-limit window length |
 | `VIGIL_CORS_ORIGINS` | `*` | Comma-separated or JSON list; wildcard collapses to same-origin in production |
 | `VIGIL_MAX_UPLOAD_MB` | `15` | Applies to images and policy files |
 | `VIGIL_ANALYZE_RATE_LIMIT` | `60` | Public image previews allowed per client per window |
@@ -52,7 +57,8 @@ uv sync --extra vision
 uv run vigil ingest data/policies --replace
 
 export VIGIL_ENV=prod
-export VIGIL_API_KEY="$(openssl rand -hex 24)"
+export VIGIL_ADMIN_PASSWORD="$(openssl rand -base64 24)"
+export VIGIL_SESSION_SECRET="$(openssl rand -hex 32)"
 export VIGIL_YOLO_MODEL=models/vigil-ppe-yolo11s.pt
 export VIGIL_YOLO_LABEL_MAP=models/label_map.json
 
@@ -65,27 +71,35 @@ Checks:
 curl -s localhost:8000/health | jq
 curl -s localhost:8000/ready | jq
 
-curl -s -X POST localhost:8000/analyze \
-  -H "Authorization: Bearer $VIGIL_API_KEY" \
+# Sign in once and keep the cookie in a jar for admin calls.
+curl -s -c cookies.txt -X POST localhost:8000/auth/login \
+  -H 'content-type: application/json' \
+  -d "{\"password\":\"$VIGIL_ADMIN_PASSWORD\"}" | jq
+curl -s -b cookies.txt -X POST localhost:8000/analyze \
   -H 'content-type: application/json' \
   --data @data/samples/north-03-hazard.json | jq '.[0].severity'
 ```
+
+`VIGIL_API_KEY` remains available as an automation token for CI and scripts:
+send it as `Authorization: Bearer <key>` instead of the session cookie. Interactive
+users do not need it.
 
 SQLite is single-writer. Keep **one** uvicorn worker on SQLite. With Postgres,
 `--workers 2` is fine; each worker opens its own pool connection and its own
 pgvector connection.
 
-When `VIGIL_API_KEY` is set, the console offers **Admin sign in** in the
+When `VIGIL_ADMIN_PASSWORD` is set, the console offers **Admin sign in** in the
 sidebar. Visitors can still browse incidents, search the policy library, and run
-non-persisting photo previews. The token unlocks policy ingestion, saving
-analyses, and review decisions; it stays in `sessionStorage` and is never written
-to a cookie or a URL.
+non-persisting photo previews. Signing in unlocks policy ingestion, saving
+analyses, and review decisions. The password is exchanged for a signed HttpOnly
+cookie, so page scripts never see the credential; the session lasts eight hours
+by default.
 
 ## Option B — Docker Compose (Postgres + pgvector)
 
 ```bash
 cp .env.example .env
-# edit .env: VIGIL_API_KEY, VIGIL_CORS_ORIGINS, and the YOLO paths
+# edit .env: VIGIL_ADMIN_PASSWORD, VIGIL_SESSION_SECRET, VIGIL_CORS_ORIGINS, and the YOLO paths
 
 docker compose up -d --build
 docker compose ps
@@ -133,7 +147,7 @@ Any platform that runs a Dockerfile works (Render, Railway, Fly.io, ECS):
   is required.
 - Mount a volume for SQLite, or use managed Postgres with the `vector`
   extension. `PgVectorStore` creates the extension and table on first connect.
-- Set `VIGIL_API_KEY` and `VIGIL_CORS_ORIGINS`; terminate TLS at the platform.
+- Set `VIGIL_ADMIN_PASSWORD`, `VIGIL_SESSION_SECRET`, and `VIGIL_CORS_ORIGINS`; terminate TLS at the platform.
 - The image seeds `data/policies` on boot. Set `VIGIL_SKIP_INGEST=1` if the
   corpus lives outside the image.
 
@@ -141,7 +155,8 @@ Fly.io example:
 
 ```bash
 fly launch --no-deploy --dockerfile Dockerfile
-fly secrets set VIGIL_API_KEY=... VIGIL_LLM_BACKEND=openai VIGIL_OPENAI_API_KEY=...
+fly secrets set VIGIL_ADMIN_PASSWORD=... VIGIL_SESSION_SECRET=... \
+  VIGIL_LLM_BACKEND=openai VIGIL_OPENAI_API_KEY=...
 fly deploy
 ```
 
@@ -163,17 +178,21 @@ and serves the FastAPI app through `modal.asgi_app()`. It runs with 2 CPU and
 uv run --with 'modal>=1.0' modal token set \
   --token-id "$MODAL_TOKEN_ID" --token-secret "$MODAL_TOKEN_SECRET"
 
-# Admin token, injected at runtime and never baked into the image.
+# Admin password and cookie signer, injected at runtime and never baked
+# into the image. Keep VIGIL_API_KEY only if CI or scripts need a token.
 uv run --with 'modal>=1.0' modal secret create vigil-admin \
+  VIGIL_ADMIN_PASSWORD="$(openssl rand -base64 24)" \
+  VIGIL_SESSION_SECRET="$(openssl rand -hex 32)" \
   VIGIL_API_KEY="$(openssl rand -hex 32)"
 
 uv run --with 'modal>=1.0' modal deploy deploy/modal/vigil_modal.py
 ```
 
-The `vigil-admin` Secret becomes `VIGIL_API_KEY` inside the container. Keep the
-generated token somewhere safe; it is the only credential that can add policies,
-save analyses, or record a review. Rotate it by updating the Secret and
-redeploying.
+The `vigil-admin` Secret becomes `VIGIL_ADMIN_PASSWORD`, `VIGIL_SESSION_SECRET`,
+and `VIGIL_API_KEY` inside the container. Store the password in a password
+manager; it is the credential that adds policies, saves analyses, and records
+reviews. Rotate it by updating the Secret and redeploying. Rotating either the
+password or the session secret invalidates existing console sessions.
 
 The deploy prints the public URL. Verify it:
 
@@ -188,9 +207,11 @@ curl -s -X POST "$BASE/analyze/image" \
   -F 'file=@data/samples/site-two-workers.jpg' | jq \
   '{saved, detections: (.detections|length), reports: (.reports|length)}'
 
-# Admin write: the same request with the token is saved.
-curl -s -X POST "$BASE/analyze/image" \
-  -H "Authorization: Bearer $VIGIL_API_KEY" \
+# Admin write: sign in with the password, then reuse the cookie.
+curl -s -c cookies.txt -X POST "$BASE/auth/login" \
+  -H 'content-type: application/json' \
+  -d "{\"password\":\"$VIGIL_ADMIN_PASSWORD\"}" | jq
+curl -s -b cookies.txt -X POST "$BASE/analyze/image" \
   -F 'file=@data/samples/site-two-workers.jpg' | jq '{saved}'
 ```
 
@@ -202,15 +223,17 @@ review history.
 
 Notes:
 
-- `VIGIL_API_KEY` comes from the `vigil-admin` Secret. Visitors keep read-only
-  browsing and preview-only detection; without a token, `/ingest`, `/analyze`,
-  `/analyze/events`, and `/reports/{id}/review` return 401.
+- `VIGIL_ADMIN_PASSWORD` and `VIGIL_SESSION_SECRET` come from the `vigil-admin`
+  Secret. Visitors keep read-only browsing and preview-only detection; without
+  a signed-in session or bearer token, `/ingest`, `/analyze`, `/analyze/events`,
+  and `/reports/{id}/review` return 401.
 - The public `/health` response is redacted. Backend names and storage paths
-  require the administrator token.
+  require administrator access.
 - In production `/docs`, `/redoc`, and `/openapi.json` are disabled, wildcard
   CORS collapses to same-origin, and image previews are rate-limited in-process.
-  and report prose is deterministic. Detection, retrieval, grounding
-  verification, severity rules, and review are unchanged.
+  There is no LLM key on the live demo, so report prose is deterministic;
+  detection, retrieval, grounding verification, severity rules, and review are
+  unchanged.
 - The Volume stores only the audit trail and policy index. Uploaded photos are
   processed in memory and are not written to disk or to the volume.
 - To update the app, run `modal deploy` again. The volume and its data are kept.
@@ -224,9 +247,9 @@ Notes:
 pushed:
 
 ```bash
-git tag v1.5.0
-git push origin v1.5.0
-# -> ghcr.io/<owner>/vigil:v1.5.0 and :latest
+git tag v1.6.0
+git push origin v1.6.0
+# -> ghcr.io/<owner>/vigil:v1.6.0 and :latest
 ```
 
 Then:
@@ -235,8 +258,9 @@ Then:
 docker run -d --name vigil -p 8000:8000 \
   -v "$PWD/models:/app/models:ro" \
   -v vigil-data:/app/data \
-  -e VIGIL_API_KEY=... \
-  ghcr.io/<owner>/vigil:v1.5.0
+  -e VIGIL_ADMIN_PASSWORD=... \
+  -e VIGIL_SESSION_SECRET=... \
+  ghcr.io/<owner>/vigil:v1.6.0
 ```
 
 The image seeds `data/policies` on boot and exposes `/ready`; `vigil-data` keeps
@@ -250,11 +274,11 @@ reference (`v1.3.0` in `Dockerfile` and `deploy/modal/vigil_modal.py`). Later
 code releases only need notes and, optionally, refreshed metrics:
 
 ```bash
-git tag -a v1.5.0 -m "v1.5.0 — admin-gated live deployment"
-git push origin v1.5.0
-gh release create v1.5.0 models/vigil_metrics.json \
-  --title "v1.5.0 — admin-gated live deployment" \
-  --notes "Administrator-only ingestion and review, redacted health, production hardening."
+git tag -a v1.6.0 -m "v1.6.0 — password sign-in and reliable photo uploads"
+git push origin v1.6.0
+gh release create v1.6.0 models/vigil_metrics.json \
+  --title "v1.6.0 — password sign-in and reliable photo uploads" \
+  --notes "Administrator password sign-in with HttpOnly session cookies, native photo pickers, preview-only public analysis."
 ```
 
 The tag starts the GHCR build. CI runs on `main`; if you publish under a
@@ -290,9 +314,12 @@ redistributing the weights.
 
 ## Security checklist
 
-- [x] `VIGIL_API_KEY` set as a platform secret, passed as `Authorization: Bearer`
+- [x] `VIGIL_ADMIN_PASSWORD` and `VIGIL_SESSION_SECRET` set as platform secrets
 - [x] Admin routes reject anonymous callers; public image analysis does not persist
-- [x] `/health` redacts backend and storage detail unless the admin token is present
+- [x] Session cookie is signed, HttpOnly, SameSite=Lax, and Secure in production
+- [x] Cross-site cookie writes rejected; bearer automation stays explicit
+- [x] Sign-in rate-limited per client
+- [x] `/health` redacts backend and storage detail unless the caller is an administrator
 - [x] `/docs`, `/redoc`, and `/openapi.json` disabled in production
 - [x] Wildcard CORS collapsed to same-origin in production
 - [x] Security headers and a restrictive CSP applied by the app
@@ -312,7 +339,10 @@ redistributing the weights.
 | `/ready` 503 | Postgres not up yet, or wrong `VIGIL_DATABASE_URL` |
 | `/analyze/image` 501 | image built with `VIGIL_VISION=0` |
 | `/analyze/image` 500, "could not read image" | corrupt/unsupported upload |
-| `/ingest` or `/analyze` 401 | `VIGIL_API_KEY` set; send the bearer token |
+| `/ingest` or `/analyze` 401 | Sign in at **Admin sign in**, or send `Authorization: Bearer <token>` for automation |
+| **Admin sign in** says password sign-in is not configured | Set `VIGIL_ADMIN_PASSWORD`; only the automation token is configured |
+| Sign-in succeeds but the next request is anonymous | In production the cookie requires HTTPS; check the deployment URL and proxy headers |
+| 429 on **Admin sign in** | Too many attempts from this client; wait for the rate-limit window |
 | `/analyze/image` 429 | public preview rate limit reached for this client |
 | Empty `reports` on a photo | COCO `yolo11n.pt` is still configured (it has no PPE classes) |
 | `pgvector` extension missing | use the `pgvector/pgvector` image, not plain `postgres` |

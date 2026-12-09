@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from vigil.api.auth import COOKIE_NAME
 from vigil.api.main import create_app
 from vigil.config import Settings
 from vigil.schemas import Detection, FrameObservations
@@ -16,6 +17,21 @@ OBSERVATIONS = {
 }
 
 ADMIN = {"Authorization": "Bearer s3cret"}
+PASSWORD = "correct horse battery staple"
+
+
+def password_settings(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={
+            "admin_password": SecretStr(PASSWORD),
+            "session_secret": SecretStr("test-session-secret"),
+        }
+    )
+
+
+def sign_in(client: TestClient) -> None:
+    response = client.post("/auth/login", json={"password": PASSWORD})
+    assert response.status_code == 200
 
 
 class FakeDetector:
@@ -40,10 +56,10 @@ def enable_fake_vision(monkeypatch) -> None:
     monkeypatch.setattr("vigil.vision.detector.build_detector", lambda settings: FakeDetector())
 
 
-def test_admin_endpoints_are_open_without_a_key(settings: Settings) -> None:
+def test_admin_endpoints_are_open_without_a_credential(settings: Settings) -> None:
     with make_client(settings) as client:
         status = client.get("/auth/status").json()
-        assert status == {"required": False, "authenticated": True}
+        assert status == {"required": False, "authenticated": True, "method": "none"}
         assert client.post("/analyze", json=OBSERVATIONS).status_code == 200
 
 
@@ -53,6 +69,7 @@ def test_api_key_protects_admin_endpoints(settings: Settings) -> None:
         assert client.get("/auth/status").json() == {
             "required": True,
             "authenticated": False,
+            "method": "token",
         }
         assert client.get("/auth/status", headers=ADMIN).json()["authenticated"] is True
 
@@ -84,6 +101,97 @@ def test_api_key_protects_admin_endpoints(settings: Settings) -> None:
         assert client.get("/reports").status_code == 200
 
 
+def test_password_login_sets_http_only_session(settings: Settings) -> None:
+    with make_client(password_settings(settings)) as client:
+        assert client.get("/auth/status").json() == {
+            "required": True,
+            "authenticated": False,
+            "method": "password",
+        }
+
+        wrong = client.post("/auth/login", json={"password": "not the password"})
+        assert wrong.status_code == 401
+        assert "set-cookie" not in wrong.headers
+
+        signed_in = client.post("/auth/login", json={"password": PASSWORD})
+        assert signed_in.status_code == 200
+        assert signed_in.json()["authenticated"] is True
+        cookie = signed_in.headers["set-cookie"]
+        assert "HttpOnly" in cookie
+        assert "SameSite=lax" in cookie
+        assert "Path=/" in cookie
+
+        status = client.get("/auth/status").json()
+        assert status["authenticated"] is True
+        assert client.post("/analyze", json=OBSERVATIONS).status_code == 200
+        assert client.get("/health").json()["llm_backend"] == "fake"
+
+        signed_out = client.post("/auth/logout")
+        assert signed_out.status_code == 200
+        assert client.get("/auth/status").json()["authenticated"] is False
+        assert client.post("/analyze", json=OBSERVATIONS).status_code == 401
+
+
+def test_production_session_cookie_is_secure(settings: Settings) -> None:
+    prod = password_settings(settings).model_copy(update={"env": "prod"})
+    with make_client(prod) as client:
+        response = client.post("/auth/login", json={"password": PASSWORD})
+    assert response.status_code == 200
+    cookie = response.headers["set-cookie"]
+    assert "Secure" in cookie
+    assert "HttpOnly" in cookie
+    assert "SameSite=lax" in cookie
+
+
+def test_tampered_session_cookie_is_rejected(settings: Settings) -> None:
+    with make_client(password_settings(settings)) as client:
+        sign_in(client)
+        value = client.cookies.get(COOKIE_NAME)
+        assert value
+        client.cookies.clear()
+        assert client.get("/auth/status").json()["authenticated"] is False
+        assert client.post("/analyze", json=OBSERVATIONS).status_code == 401
+        # An altered signature must not be accepted.
+        tampered = client.get("/auth/status", headers={"Cookie": f"{COOKIE_NAME}={value}tampered"})
+        assert tampered.json()["authenticated"] is False
+
+
+def test_cookie_writes_reject_cross_origin(settings: Settings) -> None:
+    with make_client(password_settings(settings)) as client:
+        sign_in(client)
+        denied = client.post(
+            "/analyze",
+            json=OBSERVATIONS,
+            headers={"Origin": "https://evil.example"},
+        )
+        assert denied.status_code == 403
+        assert (
+            client.post("/auth/logout", headers={"Origin": "https://evil.example"}).status_code
+            == 403
+        )
+        # Safe reads still answer; only state-changing cookie requests are blocked.
+        assert client.get("/health", headers={"Origin": "https://evil.example"}).status_code == 200
+        # Bearer automation is not a cookie, so it keeps working cross-origin.
+        secured = settings.model_copy(update={"api_key": SecretStr("s3cret")})
+        with make_client(secured) as token_client:
+            allowed = token_client.post(
+                "/analyze",
+                json=OBSERVATIONS,
+                headers={**ADMIN, "Origin": "https://ci.example"},
+            )
+            assert allowed.status_code == 200
+
+
+def test_login_is_rate_limited(settings: Settings) -> None:
+    limited = password_settings(settings).model_copy(update={"login_rate_limit": 2})
+    with make_client(limited) as client:
+        for _ in range(2):
+            assert client.post("/auth/login", json={"password": "wrong"}).status_code == 401
+        blocked = client.post("/auth/login", json={"password": PASSWORD})
+        assert blocked.status_code == 429
+        assert int(blocked.headers["retry-after"]) >= 1
+
+
 def test_public_health_hides_internals(settings: Settings) -> None:
     secured = settings.model_copy(update={"api_key": SecretStr("s3cret")})
     with make_client(secured) as client:
@@ -113,6 +221,24 @@ def test_public_image_preview_does_not_persist(settings: Settings, monkeypatch) 
             "/analyze/image",
             files={"file": ("frame.jpg", b"fake-image", "image/jpeg")},
             headers=ADMIN,
+        )
+        assert saved.status_code == 200
+        assert saved.json()["saved"] is True
+        assert len(client.get("/reports").json()) == len(saved.json()["reports"])
+
+
+def test_signed_in_preview_persists(settings: Settings, monkeypatch) -> None:
+    enable_fake_vision(monkeypatch)
+    with make_client(password_settings(settings)) as client:
+        preview = client.post(
+            "/analyze/image", files={"file": ("frame.jpg", b"fake-image", "image/jpeg")}
+        )
+        assert preview.status_code == 200
+        assert preview.json()["saved"] is False
+
+        sign_in(client)
+        saved = client.post(
+            "/analyze/image", files={"file": ("frame.jpg", b"fake-image", "image/jpeg")}
         )
         assert saved.status_code == 200
         assert saved.json()["saved"] is True
@@ -182,19 +308,24 @@ def test_security_headers_are_present(settings: Settings) -> None:
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
 
 
-def test_prod_without_a_key_warns(settings: Settings, caplog) -> None:
+def test_prod_without_a_credential_warns(settings: Settings, caplog) -> None:
     with caplog.at_level("WARNING"), make_client(settings.model_copy(update={"env": "prod"})):
         pass
-    assert "VIGIL_API_KEY is unset" in caplog.text
+    assert "VIGIL_ADMIN_PASSWORD" in caplog.text
+    assert "admin endpoints are public" in caplog.text
 
 
 def test_blank_env_values_and_comma_origins(monkeypatch) -> None:
     monkeypatch.setenv("VIGIL_API_KEY", "")
+    monkeypatch.setenv("VIGIL_ADMIN_PASSWORD", "")
+    monkeypatch.setenv("VIGIL_SESSION_SECRET", "")
     monkeypatch.setenv("VIGIL_YOLO_LABEL_MAP", "")
     monkeypatch.setenv("VIGIL_CORS_ORIGINS", "https://a.example, https://b.example")
 
     config = Settings(_env_file=None)
 
     assert config.api_key is None
+    assert config.admin_password is None
+    assert config.session_secret is None
     assert config.yolo_label_map is None
     assert config.cors_origins == ["https://a.example", "https://b.example"]

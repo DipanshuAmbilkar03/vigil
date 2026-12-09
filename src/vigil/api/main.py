@@ -58,8 +58,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if settings.env == "prod" and settings.api_key is None:
-            logger.warning("VIGIL_ENV=prod but VIGIL_API_KEY is unset: admin endpoints are public")
+        if settings.env == "prod" and not settings.auth_required:
+            logger.warning(
+                "VIGIL_ENV=prod but neither VIGIL_ADMIN_PASSWORD nor VIGIL_API_KEY is set: "
+                "admin endpoints are public"
+            )
         if settings.env == "prod" and "*" in settings.cors_origins:
             logger.warning(
                 "VIGIL_ENV=prod but VIGIL_CORS_ORIGINS is '*': restricting to same origin"
@@ -82,6 +85,9 @@ def create_app(
     app.state.settings = settings
     app.state.analyze_limiter = SlidingWindowLimiter(
         settings.analyze_rate_limit, settings.analyze_rate_window_seconds
+    )
+    app.state.login_limiter = SlidingWindowLimiter(
+        settings.login_rate_limit, settings.login_rate_window_seconds
     )
 
     origins = settings.cors_origins

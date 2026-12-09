@@ -16,7 +16,6 @@ const DETECTION_COLORS = {
   negative: "#f87171",
   other: "#94a3b8",
 };
-const API_KEY_STORAGE = "vigil-api-key";
 const REVIEWER_STORAGE = "vigil-reviewer";
 
 const state = {
@@ -26,7 +25,7 @@ const state = {
   filters: { query: "", severity: "", hazard: "", needsReview: false },
   session: { frames: [], activeId: null, running: false, showAll: false, seq: 0 },
   policy: { query: "", loaded: false, token: 0, body: null },
-  auth: { required: false, admin: false },
+  auth: { required: false, admin: false, method: "none" },
 };
 
 const el = (tag, className, text) => {
@@ -174,25 +173,19 @@ function toast(message, isError = false) {
 /* API                                                                        */
 /* -------------------------------------------------------------------------- */
 
-function apiKey() {
-  const field = $("api-key");
-  return (field?.value || sessionStorage.getItem(API_KEY_STORAGE) || "").trim();
-}
-
-function authHeaders() {
-  const key = apiKey();
-  return key ? { Authorization: `Bearer ${key}` } : {};
-}
-
 async function api(path, options = {}) {
-  const headers = new Headers(options.headers || {});
+  const { skipAuthDialog = false, ...init } = options;
+  const headers = new Headers(init.headers || {});
   headers.set("Accept", "application/json");
-  for (const [name, value] of Object.entries(authHeaders())) headers.set(name, value);
-  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "same-origin",
+  });
   const text = await response.text();
   let body = null;
   if (text) {
@@ -204,14 +197,6 @@ async function api(path, options = {}) {
   }
 
   if (!response.ok) {
-    if (response.status === 401) {
-      openDialog($("api-key-dialog"));
-      throw new Error(
-        apiKey()
-          ? "That administrator token was not accepted. Check it under Admin sign in."
-          : "Administrator access required. Add the token under Admin sign in.",
-      );
-    }
     const detail = body && typeof body === "object" ? body.detail : null;
     const message =
       typeof detail === "string"
@@ -219,6 +204,9 @@ async function api(path, options = {}) {
         : Array.isArray(detail)
           ? "The request was not valid."
           : `Request failed (${response.status})`;
+    if (response.status === 401 && !skipAuthDialog) {
+      openAdminDialog("Administrator access required. Sign in to continue.");
+    }
     throw new Error(message);
   }
 
@@ -229,12 +217,40 @@ async function api(path, options = {}) {
 /* Administrator access                                                       */
 /* -------------------------------------------------------------------------- */
 
-function setAuthStatus(message, kind = "") {
-  const node = $("api-key-status");
+function setAdminStatus(message, kind = "") {
+  const node = $("admin-status");
   if (!node) return;
   node.textContent = message;
   node.classList.remove("ok", "error");
   if (kind) node.classList.add(kind);
+}
+
+function renderAdminDialog() {
+  const { admin, method } = state.auth;
+  const form = $("admin-form");
+  const session = $("admin-session");
+  const note = $("admin-note");
+  if (!form || !session || !note) return;
+
+  form.hidden = admin || method !== "password";
+  session.hidden = !admin;
+  note.hidden = admin || method === "password";
+  if (!admin && method === "token") {
+    note.textContent =
+      "This deployment uses an API token rather than a browser sign-in. Send Authorization: Bearer <token> from your client.";
+  } else if (!admin && method === "none") {
+    note.textContent =
+      "This local deployment has no administrator credential, so admin actions are open.";
+  }
+}
+
+function openAdminDialog(message = "") {
+  renderAdminDialog();
+  if (message) setAdminStatus(message, "error");
+  openDialog($("admin-dialog"));
+  if (!state.auth.admin && state.auth.method === "password") {
+    setTimeout(() => $("admin-password")?.focus(), 60);
+  }
 }
 
 function applyAuthUi() {
@@ -243,6 +259,7 @@ function applyAuthUi() {
   if (label) label.textContent = admin ? "Admin connected" : "Admin sign in";
   $("api-access")?.classList.toggle("is-admin", admin);
   for (const node of $$("[data-admin-only]")) node.hidden = !admin;
+  renderAdminDialog();
 }
 
 async function loadAuth() {
@@ -250,6 +267,7 @@ async function loadAuth() {
     const status = await api("/auth/status");
     state.auth.required = Boolean(status.required);
     state.auth.admin = Boolean(status.authenticated);
+    state.auth.method = status.method || "none";
   } catch (error) {
     state.auth.admin = false;
     console.error(error);
@@ -258,33 +276,66 @@ async function loadAuth() {
   return state.auth;
 }
 
-async function validateToken() {
-  setAuthStatus("Checking token…");
+async function afterAdminChange() {
+  await loadHealth();
+  if (state.view === "reports") await loadReports();
+  const detail = $("detail-body");
+  if ($("report-dialog")?.open && detail?.dataset.eventId) {
+    await openReport(detail.dataset.eventId, { keepOpen: true });
+  }
+}
+
+async function signIn(event) {
+  event.preventDefault();
+  const button = $("admin-signin");
+  const field = $("admin-password");
+  const password = field.value;
+  if (!password) {
+    setAdminStatus("Enter the administrator password.", "error");
+    field.focus();
+    return;
+  }
+
+  button.disabled = true;
+  setAdminStatus("Signing in…");
   try {
-    const status = await api("/auth/status");
-    state.auth.required = Boolean(status.required);
-    state.auth.admin = Boolean(status.authenticated);
+    await api("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+      skipAuthDialog: true,
+    });
+    state.auth.admin = true;
+    state.auth.method = "password";
+    field.value = "";
     applyAuthUi();
-    if (state.auth.admin) {
-      setAuthStatus(
-        state.auth.required ? "Administrator access connected." : "This deployment has no admin token set.",
-        "ok",
-      );
-      await loadHealth();
-      const detail = $("detail-body");
-      if ($("report-dialog")?.open && detail?.dataset.eventId) {
-        await openReport(detail.dataset.eventId, { keepOpen: true });
-      }
-    } else {
-      setAuthStatus(
-        apiKey() ? "That token was not accepted." : "Enter the administrator token.",
-        apiKey() ? "error" : "",
-      );
-    }
+    setAdminStatus("");
+    closeDialog($("admin-dialog"));
+    toast("Administrator access granted.");
+    await afterAdminChange();
   } catch (error) {
     state.auth.admin = false;
     applyAuthUi();
-    setAuthStatus(error.message || "Could not check the token.", "error");
+    setAdminStatus(error.message || "Sign-in failed.", "error");
+    field.select();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function signOut() {
+  const button = $("admin-signout");
+  button.disabled = true;
+  try {
+    await api("/auth/logout", { method: "POST", skipAuthDialog: true });
+    state.auth.admin = false;
+    applyAuthUi();
+    closeDialog($("admin-dialog"));
+    toast("Signed out.");
+    await afterAdminChange();
+  } catch (error) {
+    setAdminStatus(error.message || "Could not sign out.", "error");
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -985,7 +1036,7 @@ function reportCard(report, saved = true) {
   open.type = "button";
   open.addEventListener("click", () => {
     if (!saved) {
-      openDialog($("api-key-dialog"));
+      openAdminDialog();
       return;
     }
     navigate("reports");
@@ -1390,7 +1441,7 @@ function buildReviewShell(report, reviews) {
     const copy = el("p", null, "Review decisions are restricted to the administrator. Sign in to approve, reject, or escalate this finding.");
     const unlock = el("button", "btn btn-secondary btn-sm", "Admin sign in");
     unlock.type = "button";
-    unlock.addEventListener("click", () => openDialog($("api-key-dialog")));
+    unlock.addEventListener("click", () => openAdminDialog());
     locked.append(copy, unlock);
     shell.append(locked);
     return shell;
@@ -1868,11 +1919,19 @@ function wireAnalyze() {
   const preview = $("preview");
   const previewWrap = $("preview-wrap");
 
+  // The two photo controls are <label for="file"> elements so the browser
+  // opens the picker itself. Only keyboard activation and the dropzone
+  // background need help.
   const openPicker = () => input.click();
-  upload.addEventListener("click", openPicker);
-  replace.addEventListener("click", openPicker);
+  for (const control of [upload, replace]) {
+    control.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      openPicker();
+    });
+  }
   drop.addEventListener("click", (event) => {
-    if (event.target.closest("button")) return;
+    if (event.target.closest("button, label, a, input")) return;
     openPicker();
   });
 
@@ -1996,28 +2055,10 @@ function wireDialogs() {
 }
 
 function initAuth() {
-  const field = $("api-key");
-  field.value = sessionStorage.getItem(API_KEY_STORAGE) || "";
-  let timer = 0;
-  field.addEventListener("input", () => {
-    const value = field.value.trim();
-    if (value) sessionStorage.setItem(API_KEY_STORAGE, value);
-    else sessionStorage.removeItem(API_KEY_STORAGE);
-    clearTimeout(timer);
-    setAuthStatus(value ? "Checking token…" : "No token entered.");
-    timer = setTimeout(validateToken, 450);
-  });
-  field.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    clearTimeout(timer);
-    validateToken();
-  });
-  setAuthStatus(
-    field.value
-      ? "Stored for this tab. Verifying…"
-      : "Visitors can browse and preview without a token.",
-  );
+  $("api-access")?.addEventListener("click", () => openAdminDialog());
+  $("admin-form")?.addEventListener("submit", signIn);
+  $("admin-signout")?.addEventListener("click", signOut);
+  $("admin-password")?.addEventListener("input", () => setAdminStatus(""));
 }
 
 function init() {

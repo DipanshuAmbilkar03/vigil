@@ -26,9 +26,19 @@ from fastapi import (
     UploadFile,
     status,
 )
+from pydantic import BaseModel, Field
 from sqlalchemy.engine import make_url
 
 from vigil import __version__
+from vigil.api.auth import (
+    COOKIE_NAME,
+    clear_session_cookie,
+    issue_session,
+    password_matches,
+    same_origin,
+    session_valid,
+    set_session_cookie,
+)
 from vigil.api.deps import Services
 from vigil.schemas import (
     FrameObservations,
@@ -52,28 +62,50 @@ def _bearer_token(request: Request) -> str:
     return token if scheme.lower() == "bearer" else ""
 
 
-def has_admin_access(request: Request) -> bool:
-    """True when the request carries the configured admin token.
-
-    An unconfigured token means this is a local, open workspace.
-    """
+def _bearer_valid(request: Request) -> bool:
     expected = services(request).settings.api_key
     if expected is None:
-        return True
+        return False
     return secrets.compare_digest(_bearer_token(request), expected.get_secret_value())
+
+
+def _session_valid(request: Request) -> bool:
+    settings = services(request).settings
+    if settings.admin_password is None:
+        return False
+    return session_valid(settings, request.cookies.get(COOKIE_NAME))
+
+
+def has_admin_access(request: Request) -> bool:
+    """True for a signed-in administrator or a valid automation token.
+
+    An unconfigured deployment means this is a local, open workspace.
+    """
+    settings = services(request).settings
+    if not settings.auth_required:
+        return True
+    return _bearer_valid(request) or _session_valid(request)
 
 
 def require_admin(request: Request) -> None:
     """Protect every mutating route and any response that exposes internals."""
-    expected = services(request).settings.api_key
-    if expected is None:
+    settings = services(request).settings
+    if not settings.auth_required:
         return
-    if not secrets.compare_digest(_bearer_token(request), expected.get_secret_value()):
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "administrator token required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    if _bearer_valid(request):
+        return
+    if _session_valid(request):
+        if not same_origin(request):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "cross-origin administrator request rejected",
+            )
+        return
+    raise HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "administrator access required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def check_upload(size: int, limit_mb: int, label: str) -> None:
@@ -95,18 +127,62 @@ def client_key(request: Request) -> str:
 # --------------------------------------------------------------------------- #
 # authentication
 # --------------------------------------------------------------------------- #
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=512)
+
+
 @router.get("/auth/status")
-def auth_status(request: Request) -> dict[str, bool]:
-    """Tell the console whether this deployment requires an admin token."""
+def auth_status(request: Request) -> dict[str, object]:
+    """Tell the console which sign-in method this deployment offers."""
+    settings = services(request).settings
+    if settings.admin_password is not None:
+        method = "password"
+    elif settings.api_key is not None:
+        method = "token"
+    else:
+        method = "none"
     return {
-        "required": services(request).settings.api_key is not None,
+        "required": settings.auth_required,
         "authenticated": has_admin_access(request),
+        "method": method,
     }
+
+
+@router.post("/auth/login")
+def auth_login(request: Request, response: Response, payload: LoginRequest) -> dict[str, object]:
+    """Exchange the administrator password for a signed session cookie."""
+    settings = services(request).settings
+    if settings.admin_password is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "password sign-in is not configured; use the administrator token",
+        )
+    limiter = request.app.state.login_limiter
+    key = client_key(request)
+    if not limiter.allow(key):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too many sign-in attempts; try again later",
+            headers={"Retry-After": str(limiter.retry_after(key))},
+        )
+    if not password_matches(settings, payload.password):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect administrator password")
+    token, max_age = issue_session(settings)
+    set_session_cookie(settings, response, token, max_age)
+    return {"authenticated": True, "role": "admin", "expires_in": max_age}
+
+
+@router.post("/auth/logout")
+def auth_logout(request: Request, response: Response) -> dict[str, bool]:
+    if not same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin logout rejected")
+    clear_session_cookie(response)
+    return {"authenticated": False}
 
 
 @router.get("/auth/me", dependencies=[Depends(require_admin)])
 def auth_me() -> dict[str, str]:
-    """Validate the bearer token without exposing any other configuration."""
+    """Confirm administrator access without exposing configuration."""
     return {"role": "admin"}
 
 
@@ -144,7 +220,7 @@ def health(request: Request) -> dict[str, object]:
         "version": __version__,
         "chunks": len(svc.store),
         "vision": yolo_available(),
-        "auth_required": svc.settings.api_key is not None,
+        "auth_required": svc.settings.auth_required,
     }
     if not has_admin_access(request):
         return payload
@@ -278,11 +354,11 @@ async def analyze_image(
     file: Annotated[UploadFile, File()],
     zones: Annotated[str | None, Form()] = None,
 ) -> dict[str, object]:
-    """Public preview endpoint; only an admin token persists the result.
+    """Public preview endpoint; only a signed-in administrator persists.
 
-    Visitors can try the detector without a key, but nothing they upload is
-    written to the audit trail. That keeps the demo useful without letting
-    anonymous traffic mutate the incident log.
+    Visitors can try the detector without signing in, but nothing they upload
+    is written to the incident log. That keeps the demo useful without letting
+    anonymous traffic mutate the record.
     """
     svc = services(request)
     limiter = request.app.state.analyze_limiter

@@ -23,10 +23,12 @@ def test_app_page_is_served(client: TestClient) -> None:
     assert "Policy library" in page.text
     assert 'id="upload"' in page.text
     assert 'id="replace"' in page.text
+    assert page.text.count('for="file"') >= 2
     assert 'id="session-summary"' in page.text
     assert 'id="theme-toggle"' in page.text
     assert 'id="ingest-dialog"' in page.text
-    assert 'id="api-key"' in page.text
+    assert 'id="admin-dialog"' in page.text
+    assert 'id="admin-password"' in page.text
     assert 'id="view-system"' not in page.text
     assert 'class="app-statusbar"' not in page.text
     assert "Where your data lives" not in page.text
@@ -61,10 +63,13 @@ def test_app_assets_are_available(client: TestClient) -> None:
         assert client.get(path).status_code == 200, path
 
 
-def test_app_can_send_a_bearer_token(client: TestClient) -> None:
-    """The page must be usable against a key-protected deployment."""
+def test_app_signs_in_with_the_session_cookie(client: TestClient) -> None:
+    """The console signs in with a password, not a pasted bearer token."""
     page = client.get("/app/").text
-    assert 'id="api-key"' in page
+    assert 'id="admin-password"' in page
+    assert 'id="admin-signout"' in page
     script = client.get("/app/app.js").text
-    assert "Authorization" in script
-    assert "sessionStorage" in script
+    assert "/auth/login" in script
+    assert 'credentials: "same-origin"' in script
+    assert 'set("Authorization"' not in script
+    assert "sessionStorage" not in script
