@@ -71,7 +71,8 @@ jobs:
           docker exec vigil-smoke python -c \
             "import ultralytics, torch; print('vision ok', ultralytics.__version__, torch.__version__)"
 
-          curl -fsS http://127.0.0.1:8000/health | tee /tmp/health.json
+          curl -fsS -H "Authorization: Bearer smoke-key" \
+            http://127.0.0.1:8000/health | tee /tmp/health.json
           curl -fsS http://127.0.0.1:8000/ready | tee /tmp/ready.json
 
           python - <<'PY'
