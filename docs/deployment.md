@@ -220,25 +220,24 @@ The image seeds `data/policies` on boot and exposes `/ready`; `vigil-data` keeps
 SQLite and the memory vector store across restarts. Set `VIGIL_SKIP_INGEST=1` if
 the corpus is managed elsewhere.
 
-## First publish
+## Release checklist
 
-From a clean checkout with the weights in `models/`:
+Weights are attached once to the release that the Docker image and Modal build
+reference (`v1.3.0` in `Dockerfile` and `deploy/modal/vigil_modal.py`). Later
+code releases only need notes and, optionally, refreshed metrics:
 
 ```bash
-gh repo create vigil --public --source=. --remote=origin --push
-git tag v1.4.0
+git tag -a v1.4.0 -m "v1.4.0 — safety operations console"
 git push origin v1.4.0
-gh release create v1.4.0 \
-  models/vigil-ppe-yolo11s.pt \
-  models/label_map.json \
-  models/vigil_metrics.json \
+gh release create v1.4.0 models/vigil_metrics.json \
   --title "v1.4.0 — safety operations console" \
-  --notes "YOLO11s PPE weights, class map, and validation metrics."
+  --notes "Live demo, review workflow, and Modal deployment."
 ```
 
 The tag starts the GHCR build. CI runs on `main`; if you publish under a
 different owner or name, update the badge in `README.md` and the image path in
-the release workflow.
+the release workflow. If you retrain the detector, update both artifact URLs
+and the SHA-256 constants in `Dockerfile` and `deploy/modal/vigil_modal.py`.
 
 ## Weights and releases
 
