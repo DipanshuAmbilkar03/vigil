@@ -6,8 +6,10 @@ Copy the bullets, keep the numbers, and be ready to defend each one.
 
 **Vigil — Vision-grounded safety compliance copilot** · Python, FastAPI,
 LangGraph, YOLO11s, pgvector, Docker
-Turns construction-site images into audit-ready incident reports where every
+Turns construction-site images into policy-cited incident drafts where every
 claim cites a verified policy clause.
+[Live demo](https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/) ·
+[Source](https://github.com/DipanshuAmbilkar03/vigil)
 
 ## Bullets
 
@@ -38,12 +40,25 @@ claim cites a verified policy clause.
   no CDN or JS build. The whole stack runs offline with a deterministic responder
   and hash embeddings, and switches to OpenAI/Anthropic + pgvector through
   environment variables.
+- Deployed the demo publicly on Modal's free Starter credits: a scale-to-zero,
+  single-container ASGI app with a persistent Volume for SQLite and the policy
+  index. Verified the full loop on the public URL — 7 detections → 3 grounded
+  reports → review — and confirmed reports and reviews reload unchanged after a
+  forced container stop.
+
+## Live demo
+
+<https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/>
+
+The free deployment intentionally leaves provider keys unset, so report prose
+comes from the deterministic responder. Detection, retrieval, citation
+verification, severity rules, and review are the real pipeline.
 
 ## Tech keywords
 
 Python · FastAPI · Pydantic · LangGraph · RAG · BM25 · reciprocal rank fusion ·
 embeddings · pgvector · PostgreSQL · SQLAlchemy · YOLO11s · PyTorch · OpenCV ·
-Docker · GitHub Actions · pytest · ruff · mypy
+Docker · Modal · GitHub Actions · pytest · ruff · mypy
 
 ## Interview stories
 

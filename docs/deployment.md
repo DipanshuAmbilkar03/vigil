@@ -4,6 +4,10 @@ Vigil ships as one container and one optional Postgres service. The default
 profile is deliberately boring: SQLite + an in-process vector index. Switch two
 environment variables and it runs on Postgres + pgvector.
 
+**Live demo:** <https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/>
+(Modal, scale-to-zero, volume-backed SQLite + policy index, deterministic
+offline responder).
+
 > Status: both profiles are exercised in CI. The `test` job runs the offline
 > SQLite + memory pipeline; the `compose` job boots Postgres + pgvector, waits
 > for `/ready`, ingests 25 clauses, posts an observation, and asserts four
@@ -11,6 +15,9 @@ environment variables and it runs on Postgres + pgvector.
 > image, imports Ultralytics/torch, and runs the same API checks in the
 > container before publishing to GHCR. This development machine has no Docker
 > daemon, so those container paths run on GitHub Actions rather than locally.
+> The public Modal deployment is verified separately: health, readiness, the
+> console, a 7-detection image analysis, review submission, and persistence
+> across a forced container stop.
 
 ## Environment
 
@@ -134,23 +141,59 @@ fly secrets set VIGIL_API_KEY=... VIGIL_LLM_BACKEND=openai VIGIL_OPENAI_API_KEY=
 fly deploy
 ```
 
-## Option D — Hugging Face Spaces (free Docker demo)
+## Option D — Modal (live free deployment)
 
-A Docker Space is the cheapest public demo: CPU basic gives 2 vCPU and 16 GB
-RAM, which is enough for CPU torch + YOLO11s. The Space builds the repository
-Dockerfile, so the image fetches and checksums the release weights itself.
+The public demo runs on Modal's Starter plan, which includes monthly free
+compute and does not require a card. The app scales to zero when idle and wakes
+on the next request; a Modal Volume keeps the SQLite database and policy index
+between containers.
+
+`deploy/modal/vigil_modal.py` builds a CPU image, downloads the release weights
+and label map, verifies their SHA-256, installs `deploy/modal/requirements.txt`,
+and serves the FastAPI app through `modal.asgi_app()`. It runs with 2 CPU and
+2 GB RAM, `max_containers=1` (SQLite is single-writer), and
+`scaledown_window=120`.
 
 ```bash
-# One-time: create a free Hugging Face account and a write token.
-# https://huggingface.co/settings/tokens
-HF_TOKEN=hf_... uv run --with huggingface_hub python scripts/deploy_hf_space.py
+# One-time auth. Create a token at https://modal.com/settings/tokens.
+uv run --with 'modal>=1.0' modal token set \
+  --token-id "$MODAL_TOKEN_ID" --token-secret "$MODAL_TOKEN_SECRET"
+
+uv run --with 'modal>=1.0' modal deploy deploy/modal/vigil_modal.py
 ```
 
-The script stages only the code, policies, and Docker files; it creates
-`<your-username>/vigil` and prints the Space URL. The Space uses ephemeral
-SQLite, so incidents reset on restart. Leave `VIGIL_API_KEY` unset for a public
-try-it demo; set it if you want only you to write. The staged README carries the
-Space metadata and the demo-scope disclosure.
+The deploy prints the public URL. Verify it:
+
+```bash
+BASE=https://<workspace>--vigil-web.<region>.modal.run
+curl -s "$BASE/health" | jq '{status,version,chunks,vision}'
+curl -s "$BASE/ready" | jq
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/app/"
+
+curl -s -X POST "$BASE/analyze/image" \
+  -F 'file=@data/samples/site-two-workers.jpg' | jq \
+  '{detections: (.detections|length), reports: (.reports|length)}'
+```
+
+Expected on the bundled sample: 7 detections and 3 grounded reports. The
+container writes to `/data/vigil.db` and `/data/vector_store.json` on the
+`vigil-data` volume. To prove persistence, stop the container
+(`modal container stop <id> -y`), request `/reports` again, and compare the
+review history.
+
+Notes:
+
+- Leave `VIGIL_API_KEY` unset for a public try-it demo. Writes are then open;
+  set the key for anything beyond a demo.
+- The free deployment has no provider key, so `VIGIL_LLM_BACKEND` stays `fake`
+  and report prose is deterministic. Detection, retrieval, grounding
+  verification, severity rules, and review are unchanged.
+- The Volume stores only the audit trail and policy index. Uploaded photos are
+  processed in memory and are not written to disk or to the volume.
+- To update the app, run `modal deploy` again. The volume and its data are kept.
+- To move to Postgres + pgvector, set the same variables used by Compose and
+  remove the SQLite volume mount; `vigil_modal.py` is a starting point, not a
+  requirement.
 
 ## Publishing the image
 

@@ -10,10 +10,12 @@ footage ──► YOLO + OpenCV ──► structured hazard event
                      LangGraph agent: retrieve → assess → verify → report
                                     │
                                     ▼
-                     Postgres + pgvector audit trail  ──►  human review
+                     SQLite / Postgres audit trail   ──►  human review
 ```
 
 [![CI](https://github.com/DipanshuAmbilkar03/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/DipanshuAmbilkar03/vigil/actions/workflows/ci.yml)
+
+**Live demo:** <https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/>
 
 ---
 
@@ -401,6 +403,14 @@ Both are covered by tests and both are visible in the eval output.
 
 ## Deploy
 
+**Public demo:** <https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/>
+— deployed on Modal with a volume-backed SQLite database and policy index. The
+free container makes no model-provider call, so report prose comes from the
+deterministic responder; detection, retrieval, citation verification, severity
+rules, and human review all run for real. Detection on the sample image yields
+7 boxes and 3 grounded reports, and both the reports and reviews survive a
+container restart.
+
 One container and one optional Postgres service. The default profile is SQLite +
 an in-process vector index; two environment variables switch it to Postgres +
 pgvector.
@@ -412,11 +422,13 @@ curl -s localhost:8000/ready
 ```
 
 The image runs as a non-root user, ships the vision extra by default, seeds the
-policy corpus on boot, exposes `/health` and `/ready`, and mounts fine-tuned
-weights read-only from `models/`. CI exercises all three paths: the
-SQLite/memory pipeline, the Postgres/pgvector Compose stack, and the vision
-container itself (started, seeded, queried). A `v*` tag builds the image, runs
-that container smoke test, and publishes to GHCR through
+policy corpus on boot, and exposes `/health` and `/ready`. It downloads the
+fine-tuned weights and label map from the release, verifies their SHA-256, and
+bakes them into `/app/models`; Compose can still mount `./models` to override
+them. CI exercises all three paths: the SQLite/memory pipeline, the
+Postgres/pgvector Compose stack, and the vision container itself (started,
+seeded, queried). A `v*` tag builds the image, runs that container smoke test,
+and publishes to GHCR through
 [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 - [`docs/deployment.md`](docs/deployment.md) — environment matrix, Compose,

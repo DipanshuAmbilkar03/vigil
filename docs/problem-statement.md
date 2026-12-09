@@ -5,7 +5,7 @@
 Construction sites run 24/7 CCTV and review almost none of it, so safety
 violations are found weeks late and the reports that do get written are
 inconsistent and cite regulations from memory. Vigil turns raw footage into
-cited, audit-ready incident reports in seconds.
+policy-cited incident drafts in seconds.
 
 ## Context
 
