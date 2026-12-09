@@ -276,7 +276,18 @@ async function loadAuth() {
   return state.auth;
 }
 
-async function afterAdminChange() {
+function savePreviewFrames() {
+  const pending = state.session.frames.filter(
+    (frame) => frame.status === "done" && frame.result && frame.result.saved === false,
+  );
+  if (!pending.length) return Promise.resolve();
+  for (const frame of pending) frame.status = "queued";
+  refreshAnalyze();
+  return runQueue();
+}
+
+async function afterAdminChange({ savePreviews = false } = {}) {
+  if (savePreviews) await savePreviewFrames();
   await loadHealth();
   if (state.view === "reports") await loadReports();
   const detail = $("detail-body");
@@ -311,7 +322,7 @@ async function signIn(event) {
     setAdminStatus("");
     closeDialog($("admin-dialog"));
     toast("Administrator access granted.");
-    await afterAdminChange();
+    await afterAdminChange({ savePreviews: true });
   } catch (error) {
     state.auth.admin = false;
     applyAuthUi();
@@ -1036,7 +1047,12 @@ function reportCard(report, saved = true) {
   open.type = "button";
   open.addEventListener("click", () => {
     if (!saved) {
-      openAdminDialog();
+      if (state.auth.admin) {
+        toast("Saving this preview…");
+        savePreviewFrames();
+      } else {
+        openAdminDialog("Sign in to save this preview.");
+      }
       return;
     }
     navigate("reports");
