@@ -169,6 +169,11 @@ def create_app(
         )
         if not request.url.path.startswith("/app"):
             response.headers.setdefault("Cache-Control", "no-store")
+        else:
+            # Static console files keep their ETag/Last-Modified validators but
+            # must revalidate after a deployment so browsers never mix an old
+            # index.html/app.js/styles.css with a new server.
+            response.headers.setdefault("Cache-Control", "no-cache")
         if settings.env == "prod":
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"

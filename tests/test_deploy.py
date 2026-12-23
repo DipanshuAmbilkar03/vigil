@@ -311,9 +311,14 @@ def test_production_hides_docs_and_wildcard_cors(settings: Settings) -> None:
 def test_security_headers_are_present(settings: Settings) -> None:
     with make_client(settings) as client:
         response = client.get("/health")
+        page = client.get("/app/")
+        script = client.get("/app/app.js")
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"
+    assert page.headers["cache-control"] == "no-cache"
+    assert script.headers["cache-control"] == "no-cache"
 
 
 def test_prod_without_a_credential_warns(settings: Settings, caplog) -> None:
