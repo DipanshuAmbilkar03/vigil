@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.engine import make_url
 
 from vigil import __version__
 from vigil.api.deps import Services, build_services
@@ -47,6 +48,25 @@ def content_security_policy(*, docs: bool) -> str:
     )
 
 
+def _validate_production_database(settings: Settings) -> None:
+    """Fail closed when production PostgreSQL has no explicit TLS choice."""
+    parsed = make_url(settings.database_url)
+    if parsed.get_backend_name() not in {"postgresql", "postgres"}:
+        return
+    ssl_mode = settings.database_ssl_mode or parsed.query.get("sslmode")
+    if not ssl_mode:
+        raise RuntimeError(
+            "PostgreSQL in production requires explicit TLS: set VIGIL_DATABASE_SSL_MODE "
+            "(for example require or verify-full) or add sslmode=require to VIGIL_DATABASE_URL"
+        )
+    if str(ssl_mode) in {"disable", "allow", "prefer"}:
+        logger.warning(
+            "VIGIL_ENV=prod with PostgreSQL sslmode=%s: use require/verify-full outside "
+            "a private database network",
+            ssl_mode,
+        )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -58,14 +78,42 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if settings.env == "prod":
+            _validate_production_database(settings)
         if settings.env == "prod" and not settings.auth_required:
             logger.warning(
                 "VIGIL_ENV=prod but neither VIGIL_ADMIN_PASSWORD nor VIGIL_API_KEY is set: "
-                "admin endpoints are public"
+                "stored data fails closed and admin endpoints are unavailable; normal "
+                "users can only access their own records"
+            )
+        if settings.env == "prod" and not settings.auth_required and settings.allow_registration:
+            logger.warning(
+                "VIGIL_ENV=prod without an administrator credential and self-registration "
+                "enabled: anyone can create a normal account; set VIGIL_ALLOW_REGISTRATION=false "
+                "to close public account creation"
+            )
+        if (
+            settings.env == "prod"
+            and settings.admin_password is not None
+            and settings.session_secret is None
+        ):
+            logger.warning(
+                "VIGIL_ENV=prod without VIGIL_SESSION_SECRET: session fingerprints use "
+                "the salted fallback; set a random session secret"
             )
         if settings.env == "prod" and "*" in settings.cors_origins:
             logger.warning(
                 "VIGIL_ENV=prod but VIGIL_CORS_ORIGINS is '*': restricting to same origin"
+            )
+        if settings.env == "prod" and settings.llm_backend == "fake":
+            logger.warning(
+                "VIGIL_ENV=prod with VIGIL_LLM_BACKEND=fake: "
+                "reports use the deterministic offline responder"
+            )
+        if settings.env == "prod" and settings.embedding_backend == "hash":
+            logger.warning(
+                "VIGIL_ENV=prod with VIGIL_EMBEDDING_BACKEND=hash: "
+                "retrieval uses the offline hash embedder"
             )
         app.state.services = services or build_services(settings, llm=llm, store=store)
         yield
@@ -88,6 +136,9 @@ def create_app(
     )
     app.state.login_limiter = SlidingWindowLimiter(
         settings.login_rate_limit, settings.login_rate_window_seconds
+    )
+    app.state.chat_limiter = SlidingWindowLimiter(
+        settings.chat_rate_limit, settings.chat_rate_window_seconds
     )
 
     origins = settings.cors_origins
@@ -116,6 +167,8 @@ def create_app(
         response.headers.setdefault(
             "Content-Security-Policy", content_security_policy(docs=docs_enabled)
         )
+        if not request.url.path.startswith("/app"):
+            response.headers.setdefault("Cache-Control", "no-store")
         if settings.env == "prod":
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"

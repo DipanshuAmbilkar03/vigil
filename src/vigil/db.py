@@ -1,16 +1,32 @@
-"""Persistence for events, reports and human reviews.
+"""Persistence for events, reports, human reviews, users and sessions.
 
 SQLAlchemy 2.0 with a JSON payload alongside typed columns: the typed columns
 serve the dashboard queries, the payload is the exact Pydantic document the API
 returns. That means the audit record is byte-for-byte what the model produced,
 which matters when a report is contested.
+
+Security boundaries owned here:
+
+* connection handling: SQLite files are created ``0600`` with foreign keys,
+  ``secure_delete`` and a busy timeout enabled; PostgreSQL TLS mode is applied
+  from settings;
+* admin sessions: only a SHA-256 hash of the random cookie token is stored,
+  alongside absolute expiry, idle tracking, revocation and a credential
+  fingerprint so password/session-secret rotation invalidates sessions;
+* user accounts and isolation: passwords are stored only as salted scrypt
+  hashes, user sessions store only token hashes, and events carry an optional
+  ``owner_id`` so normal-user reads can be scoped to their owner.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     JSON,
@@ -21,15 +37,25 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    and_,
     create_engine,
+    delete,
+    event,
     func,
+    inspect,
+    or_,
     select,
     text,
+    update,
 )
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from vigil.schemas import IncidentReport, SafetyEvent
+
+if TYPE_CHECKING:
+    from vigil.config import Settings
 
 
 class Base(DeclarativeBase):
@@ -47,6 +73,11 @@ class EventRow(Base):
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     confidence: Mapped[float] = mapped_column(Float)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # NULL belongs to the deployment/admin workspace (legacy rows too); a
+    # normal user's analyses carry their users.id and are only visible to them.
+    owner_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
@@ -76,7 +107,9 @@ class ReviewRow(Base):
     __tablename__ = "reviews"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    event_id: Mapped[str] = mapped_column(ForeignKey("events.event_id"), index=True)
+    event_id: Mapped[str] = mapped_column(
+        ForeignKey("events.event_id", ondelete="CASCADE"), index=True
+    )
     decision: Mapped[str] = mapped_column(String(32))
     reviewer: Mapped[str] = mapped_column(String(128), default="unknown")
     note: Mapped[str] = mapped_column(Text, default="")
@@ -85,15 +118,164 @@ class ReviewRow(Base):
     )
 
 
-def make_engine(url: str) -> Engine:
+class AdminSessionRow(Base):
+    """One server-side administrator session.
+
+    The cookie holds a random 256-bit token; only its SHA-256 hash is persisted,
+    so a leaked database read cannot be replayed as a browser session. Epoch
+    seconds avoid SQLite/PostgreSQL timezone ambiguity when comparing times.
+    """
+
+    __tablename__ = "admin_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    credential_fingerprint: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[int] = mapped_column(Integer)
+    last_seen_at: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)
+    revoked_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+@dataclass(frozen=True)
+class AdminSession:
+    id: int
+    token_hash: str
+    credential_fingerprint: str
+    expires_at: int
+    last_seen_at: int
+    revoked_at: int | None
+
+
+class UserRow(Base):
+    """A normal user account. Only a salted scrypt hash of the password is kept."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+@dataclass(frozen=True)
+class User:
+    id: int
+    email: str
+    password_hash: str
+
+
+class UserSessionRow(Base):
+    """One server-side normal-user session; only the token hash is persisted."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[int] = mapped_column(Integer)
+    last_seen_at: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)
+    revoked_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+@dataclass(frozen=True)
+class UserSession:
+    id: int
+    user_id: int
+    token_hash: str
+    expires_at: int
+    last_seen_at: int
+    revoked_at: int | None
+
+
+def effective_database_url(settings: Settings) -> str:
+    """Return the connection URL with explicit PostgreSQL TLS settings applied."""
+    url = make_url(settings.database_url)
+    if url.get_backend_name() in {"postgresql", "postgres"}:
+        query: dict[str, str] = {}
+        if settings.database_ssl_mode:
+            query["sslmode"] = settings.database_ssl_mode
+        if settings.database_ssl_root_cert:
+            query["sslrootcert"] = settings.database_ssl_root_cert
+        if query:
+            url = url.update_query_dict(query)
+    return url.render_as_string(hide_password=False)
+
+
+def _sqlite_file_path(url: str) -> Path | None:
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "sqlite":
+        return None
+    database = parsed.database or ""
+    if not database or database == ":memory:" or database.startswith("file:"):
+        return None
+    return Path(database).expanduser()
+
+
+def _secure_sqlite_files(url: str, *, create: bool) -> None:
+    path = _sqlite_file_path(url)
+    if path is None:
+        return
+    if create:
+        if path.parent and not path.parent.exists():
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Create before SQLite does, then tighten an existing 0644 database.
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.close(fd)
+        os.chmod(path, 0o600)
+    elif path.exists():
+        os.chmod(path, 0o600)
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(f"{path}{suffix}")
+        if sidecar.exists():
+            with contextlib.suppress(OSError):
+                os.chmod(sidecar, 0o600)
+
+
+def _configure_sqlite(dbapi_connection: Any, _connection_record: Any) -> None:
+    """Enforce relational integrity and wipe deleted pages on every connection."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA secure_delete=ON")
+    finally:
+        cursor.close()
+
+
+def make_engine(settings: Settings | str) -> Engine:
+    """Build a hardened SQLAlchemy engine for the configured database."""
+    url = settings if isinstance(settings, str) else effective_database_url(settings)
+    backend = make_url(url).get_backend_name()
     kwargs: dict[str, Any] = {"pool_pre_ping": True, "future": True}
-    if url.startswith("sqlite"):
+    if backend == "sqlite":
+        _secure_sqlite_files(url, create=True)
         kwargs["connect_args"] = {"check_same_thread": False}
-    return create_engine(url, **kwargs)
+    engine = create_engine(url, **kwargs)
+    if backend == "sqlite":
+        event.listen(engine, "connect", _configure_sqlite)
+    return engine
+
+
+def _ensure_event_ownership_column(engine: Engine) -> None:
+    """Add ``events.owner_id`` to databases created before per-user isolation."""
+    columns = {column["name"] for column in inspect(engine).get_columns("events")}
+    if "owner_id" in columns:
+        return
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE events ADD COLUMN owner_id INTEGER"))
+        connection.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_events_owner_id ON events (owner_id)")
+        )
 
 
 def init_db(engine: Engine) -> None:
     Base.metadata.create_all(engine)
+    _ensure_event_ownership_column(engine)
+    _secure_sqlite_files(engine.url.render_as_string(hide_password=False), create=False)
 
 
 class Repository:
@@ -104,8 +286,174 @@ class Repository:
     def _session_scope(self) -> Session:
         return self._session()
 
+    # -- admin sessions ------------------------------------------------------
+    def create_admin_session(
+        self,
+        *,
+        token_hash: str,
+        credential_fingerprint: str,
+        now: int,
+        expires_at: int,
+    ) -> None:
+        with self._session_scope() as session, session.begin():
+            # Housekeeping: remove sessions that ended over a day ago.
+            cutoff = now - 86_400
+            session.execute(
+                delete(AdminSessionRow).where(
+                    or_(
+                        AdminSessionRow.expires_at < cutoff,
+                        and_(
+                            AdminSessionRow.revoked_at.is_not(None),
+                            AdminSessionRow.revoked_at < cutoff,
+                        ),
+                    )
+                )
+            )
+            session.add(
+                AdminSessionRow(
+                    token_hash=token_hash,
+                    credential_fingerprint=credential_fingerprint,
+                    created_at=now,
+                    last_seen_at=now,
+                    expires_at=expires_at,
+                    revoked_at=None,
+                )
+            )
+
+    def get_admin_session(self, token_hash: str) -> AdminSession | None:
+        with self._session_scope() as session:
+            row = session.scalar(
+                select(AdminSessionRow).where(AdminSessionRow.token_hash == token_hash)
+            )
+            if row is None:
+                return None
+            return AdminSession(
+                id=row.id,
+                token_hash=row.token_hash,
+                credential_fingerprint=row.credential_fingerprint,
+                expires_at=row.expires_at,
+                last_seen_at=row.last_seen_at,
+                revoked_at=row.revoked_at,
+            )
+
+    def touch_admin_session(self, session_id: int, now: int, *, min_interval: int = 30) -> None:
+        with self._session_scope() as session, session.begin():
+            session.execute(
+                update(AdminSessionRow)
+                .where(
+                    AdminSessionRow.id == session_id,
+                    AdminSessionRow.last_seen_at <= now - min_interval,
+                )
+                .values(last_seen_at=now)
+            )
+
+    def revoke_admin_session(self, token_hash: str, now: int) -> None:
+        with self._session_scope() as session, session.begin():
+            session.execute(
+                update(AdminSessionRow)
+                .where(
+                    AdminSessionRow.token_hash == token_hash,
+                    AdminSessionRow.revoked_at.is_(None),
+                )
+                .values(revoked_at=now)
+            )
+
+    # -- users & user sessions ----------------------------------------------
+    def create_user(self, email: str, password_hash: str) -> User:
+        with self._session_scope() as session, session.begin():
+            row = UserRow(email=email, password_hash=password_hash)
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise ValueError("email already registered") from exc
+            return User(id=row.id, email=row.email, password_hash=row.password_hash)
+
+    def get_user_by_email(self, email: str) -> User | None:
+        with self._session_scope() as session:
+            row = session.scalar(select(UserRow).where(UserRow.email == email))
+            return (
+                User(id=row.id, email=row.email, password_hash=row.password_hash) if row else None
+            )
+
+    def get_user(self, user_id: int) -> User | None:
+        with self._session_scope() as session:
+            row = session.get(UserRow, user_id)
+            return (
+                User(id=row.id, email=row.email, password_hash=row.password_hash) if row else None
+            )
+
+    def user_count(self) -> int:
+        with self._session_scope() as session:
+            return int(session.scalar(select(func.count()).select_from(UserRow)) or 0)
+
+    def create_user_session(
+        self, *, user_id: int, token_hash: str, now: int, expires_at: int
+    ) -> None:
+        with self._session_scope() as session, session.begin():
+            cutoff = now - 86_400
+            session.execute(
+                delete(UserSessionRow).where(
+                    or_(
+                        UserSessionRow.expires_at < cutoff,
+                        and_(
+                            UserSessionRow.revoked_at.is_not(None),
+                            UserSessionRow.revoked_at < cutoff,
+                        ),
+                    )
+                )
+            )
+            session.add(
+                UserSessionRow(
+                    user_id=user_id,
+                    token_hash=token_hash,
+                    created_at=now,
+                    last_seen_at=now,
+                    expires_at=expires_at,
+                    revoked_at=None,
+                )
+            )
+
+    def get_user_session(self, token_hash: str) -> UserSession | None:
+        with self._session_scope() as session:
+            row = session.scalar(
+                select(UserSessionRow).where(UserSessionRow.token_hash == token_hash)
+            )
+            if row is None:
+                return None
+            return UserSession(
+                id=row.id,
+                user_id=row.user_id,
+                token_hash=row.token_hash,
+                expires_at=row.expires_at,
+                last_seen_at=row.last_seen_at,
+                revoked_at=row.revoked_at,
+            )
+
+    def touch_user_session(self, session_id: int, now: int, *, min_interval: int = 30) -> None:
+        with self._session_scope() as session, session.begin():
+            session.execute(
+                update(UserSessionRow)
+                .where(
+                    UserSessionRow.id == session_id,
+                    UserSessionRow.last_seen_at <= now - min_interval,
+                )
+                .values(last_seen_at=now)
+            )
+
+    def revoke_user_session(self, token_hash: str, now: int) -> None:
+        with self._session_scope() as session, session.begin():
+            session.execute(
+                update(UserSessionRow)
+                .where(
+                    UserSessionRow.token_hash == token_hash,
+                    UserSessionRow.revoked_at.is_(None),
+                )
+                .values(revoked_at=now)
+            )
+
     # -- writes -------------------------------------------------------------
-    def save_event(self, event: SafetyEvent) -> None:
+    def save_event(self, event: SafetyEvent, *, owner_id: int | None = None) -> None:
         with self._session_scope() as session, session.begin():
             row = session.get(EventRow, event.event_id)
             payload = json.loads(event.model_dump_json())
@@ -120,11 +468,15 @@ class Repository:
                         captured_at=event.captured_at,
                         confidence=event.confidence,
                         payload=payload,
+                        owner_id=owner_id,
                     )
                 )
-            else:
+            elif row.owner_id == owner_id:
                 row.payload = payload
                 row.zone = event.zone
+            else:
+                # Never let one account's analysis overwrite another's row.
+                raise ValueError("event belongs to a different owner")
 
     def save_report(self, report: IncidentReport) -> None:
         payload = json.loads(report.model_dump_json())
@@ -143,41 +495,89 @@ class Repository:
             row.payload = payload
 
     def record_review(
-        self, event_id: str, decision: str, *, reviewer: str = "unknown", note: str = ""
-    ) -> None:
+        self,
+        event_id: str,
+        decision: str,
+        *,
+        reviewer: str = "unknown",
+        note: str = "",
+        owner_id: int | None = None,
+        all_owners: bool = True,
+    ) -> bool:
         with self._session_scope() as session, session.begin():
+            row = session.scalar(
+                self._owner_filter(
+                    select(ReportRow).where(ReportRow.event_id == event_id),
+                    owner_id,
+                    all_owners,
+                )
+            )
+            if row is None:
+                return False
             session.add(
                 ReviewRow(event_id=event_id, decision=decision, reviewer=reviewer, note=note)
             )
-            row = session.scalar(select(ReportRow).where(ReportRow.event_id == event_id))
-            if row is not None:
-                # A review resolves the queue unless it was escalated further.
-                row.needs_human_review = decision == "escalated"
-                payload = dict(row.payload)
-                payload["needs_human_review"] = row.needs_human_review
-                row.payload = payload
+            # A review resolves the queue unless it was escalated further.
+            row.needs_human_review = decision == "escalated"
+            payload = dict(row.payload)
+            payload["needs_human_review"] = row.needs_human_review
+            row.payload = payload
+            return True
 
     # -- reads --------------------------------------------------------------
-    def get_report(self, event_id: str) -> IncidentReport | None:
+    @staticmethod
+    def _owner_filter(statement: Any, owner_id: int | None, all_owners: bool) -> Any:
+        if all_owners:
+            return statement
+        statement = statement.join(EventRow, EventRow.event_id == ReportRow.event_id)
+        if owner_id is None:
+            return statement.where(EventRow.owner_id.is_(None))
+        return statement.where(EventRow.owner_id == owner_id)
+
+    def get_report(
+        self, event_id: str, *, owner_id: int | None = None, all_owners: bool = True
+    ) -> IncidentReport | None:
         with self._session_scope() as session:
-            row = session.scalar(select(ReportRow).where(ReportRow.event_id == event_id))
+            statement = self._owner_filter(
+                select(ReportRow).where(ReportRow.event_id == event_id),
+                owner_id,
+                all_owners,
+            )
+            row = session.scalar(statement)
             return IncidentReport.model_validate(row.payload) if row else None
 
     def list_reports(
-        self, *, limit: int = 50, needs_review: bool | None = None
+        self,
+        *,
+        limit: int = 50,
+        needs_review: bool | None = None,
+        owner_id: int | None = None,
+        all_owners: bool = True,
     ) -> list[IncidentReport]:
         with self._session_scope() as session:
-            statement = select(ReportRow).order_by(ReportRow.id.desc()).limit(limit)
+            statement = self._owner_filter(
+                select(ReportRow).order_by(ReportRow.id.desc()).limit(limit),
+                owner_id,
+                all_owners,
+            )
             if needs_review is not None:
                 statement = statement.where(ReportRow.needs_human_review.is_(needs_review))
             rows = session.scalars(statement).all()
             return [IncidentReport.model_validate(row.payload) for row in rows]
 
-    def reviews_for(self, event_id: str) -> list[dict[str, Any]]:
+    def reviews_for(
+        self, event_id: str, *, owner_id: int | None = None, all_owners: bool = True
+    ) -> list[dict[str, Any]]:
         with self._session_scope() as session:
-            rows = session.scalars(
-                select(ReviewRow).where(ReviewRow.event_id == event_id).order_by(ReviewRow.id)
-            ).all()
+            statement = select(ReviewRow).where(ReviewRow.event_id == event_id)
+            if not all_owners:
+                statement = statement.join(EventRow, EventRow.event_id == ReviewRow.event_id)
+                statement = statement.where(
+                    EventRow.owner_id.is_(None)
+                    if owner_id is None
+                    else EventRow.owner_id == owner_id
+                )
+            rows = session.scalars(statement.order_by(ReviewRow.id)).all()
             return [
                 {
                     "decision": row.decision,
@@ -193,22 +593,34 @@ class Repository:
         with self.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
 
-    def stats(self) -> dict[str, Any]:
+    def stats(self, *, owner_id: int | None = None, all_owners: bool = True) -> dict[str, Any]:
         with self._session_scope() as session:
-            total = session.scalar(select(func.count()).select_from(ReportRow)) or 0
-            by_severity = dict(
-                session.execute(
-                    select(ReportRow.severity, func.count()).group_by(ReportRow.severity)
-                ).all()
+            total_statement = self._owner_filter(
+                select(func.count()).select_from(ReportRow), owner_id, all_owners
             )
-            pending = session.scalar(
+            total = session.scalar(total_statement) or 0
+            severity_statement = self._owner_filter(
+                select(ReportRow.severity, func.count()).select_from(ReportRow),
+                owner_id,
+                all_owners,
+            )
+            by_severity = dict(
+                session.execute(severity_statement.group_by(ReportRow.severity)).all()
+            )
+            pending_statement = self._owner_filter(
                 select(func.count())
                 .select_from(ReportRow)
-                .where(ReportRow.needs_human_review.is_(True))
+                .where(ReportRow.needs_human_review.is_(True)),
+                owner_id,
+                all_owners,
             )
-            grounded = session.scalar(
-                select(func.count()).select_from(ReportRow).where(ReportRow.grounded.is_(True))
+            pending = session.scalar(pending_statement)
+            grounded_statement = self._owner_filter(
+                select(func.count()).select_from(ReportRow).where(ReportRow.grounded.is_(True)),
+                owner_id,
+                all_owners,
             )
+            grounded = session.scalar(grounded_statement)
         return {
             "reports": total,
             "by_severity": by_severity,

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -51,6 +52,8 @@ class MemoryVectorStore:
     # -- persistence --------------------------------------------------------
     def _load(self) -> None:
         assert self._path is not None
+        with contextlib.suppress(OSError):
+            os.chmod(self._path, 0o600)
         payload = json.loads(self._path.read_text(encoding="utf-8"))
         for row in payload.get("chunks", []):
             record = ChunkRecord.model_validate(row["record"])
@@ -69,9 +72,19 @@ class MemoryVectorStore:
                 for key, record in self._records.items()
             ],
         }
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload), encoding="utf-8")
-        tmp.replace(self._path)
+        tmp = self._path.with_name(f".{self._path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+            os.chmod(tmp, 0o600)
+            tmp.replace(self._path)
+            with contextlib.suppress(OSError):
+                os.chmod(self._path, 0o600)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
 
     # -- protocol -----------------------------------------------------------
     def upsert(self, records: list[ChunkRecord], vectors: np.ndarray) -> None:
@@ -125,16 +138,30 @@ class PgVectorStore:
             cur.execute(
                 f"""
                 CREATE TABLE IF NOT EXISTS chunks (
-                    chunk_id     text PRIMARY KEY,
-                    clause_id    text NOT NULL,
-                    title        text NOT NULL,
-                    body         text NOT NULL,
-                    source       text NOT NULL,
-                    section_path text NOT NULL DEFAULT '',
-                    embedding    vector({self._dim}) NOT NULL
+                    chunk_id          text PRIMARY KEY,
+                    clause_id         text NOT NULL,
+                    title             text NOT NULL,
+                    body              text NOT NULL,
+                    source            text NOT NULL,
+                    section_path      text NOT NULL DEFAULT '',
+                    document_title    text NOT NULL DEFAULT '',
+                    document_owner    text NOT NULL DEFAULT '',
+                    document_revision text NOT NULL DEFAULT '',
+                    document_status   text NOT NULL DEFAULT '',
+                    synthetic         boolean NOT NULL DEFAULT false,
+                    embedding         vector({self._dim}) NOT NULL
                 )
                 """
             )
+            # Additive migration for stores created before document metadata.
+            for column, sql_type in (
+                ("document_title", "text NOT NULL DEFAULT ''"),
+                ("document_owner", "text NOT NULL DEFAULT ''"),
+                ("document_revision", "text NOT NULL DEFAULT ''"),
+                ("document_status", "text NOT NULL DEFAULT ''"),
+                ("synthetic", "boolean NOT NULL DEFAULT false"),
+            ):
+                cur.execute(f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS {column} {sql_type}")
             cur.execute("CREATE INDEX IF NOT EXISTS chunks_clause_idx ON chunks (clause_id)")
             # Older pgvector builds lack HNSW; a sequential scan still works.
             with contextlib.suppress(Exception):
@@ -155,15 +182,22 @@ class PgVectorStore:
                 cur.execute(
                     """
                     INSERT INTO chunks (
-                        chunk_id, clause_id, title, body, source, section_path, embedding
+                        chunk_id, clause_id, title, body, source, section_path,
+                        document_title, document_owner, document_revision, document_status,
+                        synthetic, embedding
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s::vector)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
                     ON CONFLICT (chunk_id) DO UPDATE SET
                         clause_id = EXCLUDED.clause_id,
                         title = EXCLUDED.title,
                         body = EXCLUDED.body,
                         source = EXCLUDED.source,
                         section_path = EXCLUDED.section_path,
+                        document_title = EXCLUDED.document_title,
+                        document_owner = EXCLUDED.document_owner,
+                        document_revision = EXCLUDED.document_revision,
+                        document_status = EXCLUDED.document_status,
+                        synthetic = EXCLUDED.synthetic,
                         embedding = EXCLUDED.embedding
                     """,
                     (
@@ -173,6 +207,11 @@ class PgVectorStore:
                         record.text,
                         record.source,
                         record.section_path,
+                        record.document_title,
+                        record.document_owner,
+                        record.document_revision,
+                        record.document_status,
+                        record.synthetic,
                         self._literal(vector),
                     ),
                 )
@@ -185,6 +224,8 @@ class PgVectorStore:
             cur.execute(
                 """
                 SELECT chunk_id, clause_id, title, body, source, section_path,
+                       document_title, document_owner, document_revision, document_status,
+                       synthetic,
                        1 - (embedding <=> %s::vector) AS score
                 FROM chunks
                 ORDER BY embedding <=> %s::vector
@@ -199,7 +240,14 @@ class PgVectorStore:
         from psycopg.rows import dict_row
 
         with self._lock, self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT chunk_id, clause_id, title, body, source, section_path FROM chunks")
+            cur.execute(
+                """
+                SELECT chunk_id, clause_id, title, body, source, section_path,
+                       document_title, document_owner, document_revision, document_status,
+                       synthetic
+                FROM chunks
+                """
+            )
             rows: list[dict[str, Any]] = cur.fetchall()
         return [_row_to_record(row) for row in rows]
 
@@ -228,6 +276,11 @@ def _row_to_record(row: dict[str, Any]) -> ChunkRecord:
         text=row["body"],
         source=row["source"],
         section_path=row.get("section_path", ""),
+        document_title=row.get("document_title", ""),
+        document_owner=row.get("document_owner", ""),
+        document_revision=row.get("document_revision", ""),
+        document_status=row.get("document_status", ""),
+        synthetic=bool(row.get("synthetic", False)),
     )
 
 
@@ -238,7 +291,9 @@ def build_store(settings=None) -> VectorStore:
     if settings.vector_backend == "memory":
         return MemoryVectorStore(path=settings.memory_store_path)
     if settings.vector_backend == "pgvector":
-        return PgVectorStore(dsn=settings.database_url, dim=settings.embedding_dim)
+        from vigil.db import effective_database_url
+
+        return PgVectorStore(dsn=effective_database_url(settings), dim=settings.embedding_dim)
     raise RuntimeError(f"unknown vector backend: {settings.vector_backend}")
 
 

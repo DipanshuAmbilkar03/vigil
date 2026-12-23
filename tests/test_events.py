@@ -122,3 +122,104 @@ def test_hat_alone_counts_as_head_protection() -> None:
         ]
     )
     assert HazardType.PPE_MISSING_HELMET not in [event.hazard for event in generate_events(frame)]
+
+
+def test_label_map_covers_all_ten_model_classes() -> None:
+    path = Path(__file__).resolve().parents[1] / "models" / "label_map.json"
+    mapping = json.loads(path.read_text(encoding="utf-8"))
+    assert set(mapping) == {
+        "Hardhat",
+        "Mask",
+        "NO-Hardhat",
+        "NO-Mask",
+        "NO-Safety Vest",
+        "Person",
+        "Safety Cone",
+        "Safety Vest",
+        "machinery",
+        "vehicle",
+    }
+    assert mapping["NO-Hardhat"] == "no_helmet"
+    assert mapping["NO-Safety Vest"] == "no_vest"
+    assert mapping["NO-Mask"] == "no_mask"
+    assert mapping["Mask"] == "mask"
+    assert mapping["machinery"] == "machinery"
+    assert mapping["Safety Cone"] == "cone"
+
+
+def _covered_person(**extra: object) -> FrameObservations:
+    detections = [
+        {"label": "person", "confidence": 0.9, "bbox": [0.4, 0.3, 0.55, 0.85]},
+        {"label": "helmet", "confidence": 0.9, "bbox": [0.43, 0.31, 0.52, 0.42]},
+        {"label": "vest", "confidence": 0.88, "bbox": [0.42, 0.50, 0.53, 0.68]},
+    ]
+    detections.extend(extra.get("detections", []))
+    return _frame(detections)
+
+
+def test_negative_mask_detection_creates_mask_event() -> None:
+    frame = _covered_person(
+        detections=[
+            {"label": "no_mask", "confidence": 0.77, "bbox": [0.44, 0.34, 0.50, 0.41]},
+        ]
+    )
+    events = generate_events(frame)
+    assert [event.hazard for event in events] == [HazardType.PPE_MISSING_MASK]
+    event = events[0]
+    assert event.evidence["negative_detection"] == "no_mask"
+    assert event.confidence >= 0.77
+
+
+def test_absence_of_mask_alone_is_not_flagged() -> None:
+    events = generate_events(_covered_person())
+    assert HazardType.PPE_MISSING_MASK not in [event.hazard for event in events]
+
+
+def test_positive_mask_suppresses_mask_event() -> None:
+    frame = _covered_person(
+        detections=[
+            {"label": "mask", "confidence": 0.86, "bbox": [0.44, 0.34, 0.50, 0.41]},
+            {"label": "no_mask", "confidence": 0.61, "bbox": [0.44, 0.34, 0.50, 0.41]},
+        ]
+    )
+    assert HazardType.PPE_MISSING_MASK not in [event.hazard for event in generate_events(frame)]
+
+
+def test_negative_detection_boosts_missing_ppe_confidence() -> None:
+    person_only = _frame([{"label": "person", "confidence": 0.80, "bbox": [0.1, 0.1, 0.3, 0.7]}])
+    baseline = next(
+        event
+        for event in generate_events(person_only)
+        if event.hazard is HazardType.PPE_MISSING_HELMET
+    )
+    confirmed = _frame(
+        [
+            {"label": "person", "confidence": 0.80, "bbox": [0.1, 0.1, 0.3, 0.7]},
+            {"label": "no_helmet", "confidence": 0.91, "bbox": [0.13, 0.12, 0.24, 0.28]},
+        ]
+    )
+    boosted = next(
+        event
+        for event in generate_events(confirmed)
+        if event.hazard is HazardType.PPE_MISSING_HELMET
+    )
+    assert baseline.confidence == 0.72
+    assert boosted.confidence == 0.80
+    assert boosted.evidence["negative_detection"] == "no_helmet"
+
+
+def test_machinery_counts_as_moving_plant_for_proximity() -> None:
+    frame = _frame(
+        [
+            {"label": "person", "confidence": 0.9, "bbox": [0.30, 0.30, 0.40, 0.75]},
+            {"label": "machinery", "confidence": 0.88, "bbox": [0.42, 0.35, 0.62, 0.70]},
+        ]
+    )
+    proximity = [
+        event
+        for event in generate_events(frame)
+        if event.hazard is HazardType.PEDESTRIAN_VEHICLE_PROXIMITY
+    ]
+    assert len(proximity) == 1
+    assert "machinery" in proximity[0].description
+    assert proximity[0].evidence["vehicle_label"] == "machinery"

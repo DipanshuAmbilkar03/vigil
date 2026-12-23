@@ -5,6 +5,8 @@
 {"query": "high visibility vest is torn and faded", "expected": ["HCS-2.3"], "kind": "ppe"}
 {"query": "hi vis clothing must cover the torso", "expected": ["HCS-2.3"], "kind": "ppe"}
 {"query": "safety footwear toe cap and penetration resistant sole", "expected": ["HCS-2.4"], "kind": "ppe"}
+{"query": "worker without a face covering or mask in a dusty area", "expected": ["HCS-2.5"], "kind": "ppe"}
+{"query": "respirator fit check for airborne particulate hazard", "expected": ["HCS-2.5"], "kind": "ppe"}
 {"query": "unauthorised person entering a restricted zone", "expected": ["HCS-3.1"], "kind": "zone"}
 {"query": "who is allowed to enter a restricted zone", "expected": ["HCS-3.1"], "kind": "zone"}
 {"query": "permit to work validity location and shift", "expected": ["HCS-3.2"], "kind": "zone"}

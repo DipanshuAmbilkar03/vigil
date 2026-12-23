@@ -21,6 +21,7 @@ def _pdf_sections(path: Path) -> list[ParsedSection]:
     """
     import pymupdf
 
+    doc_title = re.sub(r"[-_]+", " ", path.stem).strip().title()
     sections: list[ParsedSection] = []
     with pymupdf.open(path) as doc:
         for page_number, page in enumerate(doc, start=1):
@@ -34,6 +35,7 @@ def _pdf_sections(path: Path) -> list[ParsedSection]:
                     title=first_line or f"Page {page_number}",
                     text=text,
                     source=str(path),
+                    document_title=doc_title,
                 )
             )
     return sections

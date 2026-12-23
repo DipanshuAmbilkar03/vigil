@@ -96,9 +96,14 @@ def test_api_key_protects_admin_endpoints(settings: Settings) -> None:
             == 404
         )
 
-        # Reads stay open so dashboards and health probes work without a key.
+        # Public health stays readable; stored incident data requires auth.
         assert client.get("/health").status_code == 200
-        assert client.get("/reports").status_code == 200
+        for path in ("/reports", "/stats", "/reports/anything"):
+            assert client.get(path).status_code == 401
+        assert client.get("/reports", headers=ADMIN).status_code == 200
+        assert client.get("/stats", headers=ADMIN).status_code == 200
+        assert client.get("/reports/anything", headers=ADMIN).status_code == 404
+        assert client.get("/reports/anything").status_code == 401
 
 
 def test_password_login_sets_http_only_session(settings: Settings) -> None:
@@ -205,56 +210,59 @@ def test_public_health_hides_internals(settings: Settings) -> None:
         assert admin["database_backend"] == "sqlite"
 
 
-def test_public_image_preview_does_not_persist(settings: Settings, monkeypatch) -> None:
+def test_public_image_preview_does_not_persist(
+    settings: Settings, monkeypatch, jpeg_bytes: bytes
+) -> None:
     enable_fake_vision(monkeypatch)
     secured = settings.model_copy(update={"api_key": SecretStr("s3cret")})
     with make_client(secured) as client:
         preview = client.post(
-            "/analyze/image", files={"file": ("frame.jpg", b"fake-image", "image/jpeg")}
+            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
         )
         assert preview.status_code == 200
         assert preview.json()["saved"] is False
         assert preview.json()["reports"]
-        assert client.get("/reports").json() == []
+        assert client.get("/reports").status_code == 401
+        assert client.get("/reports", headers=ADMIN).json() == []
 
         saved = client.post(
             "/analyze/image",
-            files={"file": ("frame.jpg", b"fake-image", "image/jpeg")},
+            files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")},
             headers=ADMIN,
         )
         assert saved.status_code == 200
         assert saved.json()["saved"] is True
-        assert len(client.get("/reports").json()) == len(saved.json()["reports"])
+        assert len(client.get("/reports", headers=ADMIN).json()) == len(saved.json()["reports"])
 
 
-def test_signed_in_preview_persists(settings: Settings, monkeypatch) -> None:
+def test_signed_in_preview_persists(settings: Settings, monkeypatch, jpeg_bytes: bytes) -> None:
     enable_fake_vision(monkeypatch)
     with make_client(password_settings(settings)) as client:
         preview = client.post(
-            "/analyze/image", files={"file": ("frame.jpg", b"fake-image", "image/jpeg")}
+            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
         )
         assert preview.status_code == 200
         assert preview.json()["saved"] is False
 
         sign_in(client)
         saved = client.post(
-            "/analyze/image", files={"file": ("frame.jpg", b"fake-image", "image/jpeg")}
+            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
         )
         assert saved.status_code == 200
         assert saved.json()["saved"] is True
         assert len(client.get("/reports").json()) == len(saved.json()["reports"])
 
 
-def test_image_preview_is_rate_limited(settings: Settings, monkeypatch) -> None:
+def test_image_preview_is_rate_limited(settings: Settings, monkeypatch, jpeg_bytes: bytes) -> None:
     enable_fake_vision(monkeypatch)
     limited = settings.model_copy(update={"analyze_rate_limit": 1})
     with make_client(limited) as client:
         first = client.post(
-            "/analyze/image", files={"file": ("frame.jpg", b"fake-image", "image/jpeg")}
+            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
         )
         assert first.status_code == 200
         second = client.post(
-            "/analyze/image", files={"file": ("frame.jpg", b"fake-image", "image/jpeg")}
+            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
         )
         assert second.status_code == 429
         assert int(second.headers["retry-after"]) >= 1
@@ -312,7 +320,9 @@ def test_prod_without_a_credential_warns(settings: Settings, caplog) -> None:
     with caplog.at_level("WARNING"), make_client(settings.model_copy(update={"env": "prod"})):
         pass
     assert "VIGIL_ADMIN_PASSWORD" in caplog.text
-    assert "admin endpoints are public" in caplog.text
+    assert "stored data fails closed" in caplog.text
+    assert "admin endpoints are unavailable" in caplog.text
+    assert "VIGIL_ALLOW_REGISTRATION=false" in caplog.text
 
 
 def test_blank_env_values_and_comma_origins(monkeypatch) -> None:
@@ -329,3 +339,12 @@ def test_blank_env_values_and_comma_origins(monkeypatch) -> None:
     assert config.session_secret is None
     assert config.yolo_label_map is None
     assert config.cors_origins == ["https://a.example", "https://b.example"]
+
+
+def test_prod_warns_when_using_offline_adapters(settings: Settings, caplog) -> None:
+    offline = password_settings(settings).model_copy(update={"env": "prod"})
+    with caplog.at_level("WARNING"), make_client(offline) as client:
+        assert client.get("/ready").status_code == 200
+    lowered = caplog.text.lower()
+    assert "offline responder" in lowered
+    assert "hash embedder" in lowered

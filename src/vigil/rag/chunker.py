@@ -13,7 +13,14 @@ from dataclasses import dataclass
 
 from vigil.schemas import ChunkRecord
 
-_HEADING_RE = re.compile(r"^#{1,4}\s+(\S+)\s+(.+?)\s*$", re.MULTILINE)
+_H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
+_CLAUSE_HEADING_RE = re.compile(r"^#{2,4}\s+(\S+)\s+(.+?)\s*$", re.MULTILINE)
+_METADATA_RE = re.compile(
+    r"^\*\*Document owner:\*\*\s*([^·\n]+?)"
+    r"(?:\s*·\s*\*\*Revision:\*\*\s*([^·\n]+?))?"
+    r"(?:\s*·\s*\*\*Status:\*\*\s*([^\n]+?))?\s*$",
+    re.MULTILINE | re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -22,19 +29,52 @@ class ParsedSection:
     title: str
     text: str
     source: str
+    document_title: str = ""
+    document_owner: str = ""
+    document_revision: str = ""
+    document_status: str = ""
+    synthetic: bool = False
 
 
 def _normalise(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _document_metadata(text: str) -> tuple[str, str, str, str, bool]:
+    title_match = _H1_RE.search(text)
+    meta_match = _METADATA_RE.search(text)
+    title = _normalise(title_match.group(1)) if title_match else ""
+    owner = revision = status = ""
+    if meta_match:
+        owner = _normalise(meta_match.group(1) or "")
+        revision = _normalise(meta_match.group(2) or "")
+        status = _normalise(meta_match.group(3) or "")
+    synthetic = "synthetic corpus" in text.lower() or "synthetic companion" in text.lower()
+    return title, owner, revision, status, synthetic
+
+
 def parse_markdown(text: str, source: str) -> list[ParsedSection]:
-    """Split a markdown policy file into clauses keyed by `## <clause-id> <title>`."""
-    matches = list(_HEADING_RE.finditer(text))
+    """Split a markdown policy file into clauses keyed by `## <clause-id> <title>`.
+
+    The document's `#` heading and front matter are metadata, not a clause: a
+    citation must always resolve to a real numbered provision.
+    """
+    document_title, owner, revision, doc_status, synthetic = _document_metadata(text)
+    matches = list(_CLAUSE_HEADING_RE.finditer(text))
     if not matches:
         body = _normalise(text)
         return [
-            ParsedSection(clause_id=_fallback_id(source), title=source, text=body, source=source)
+            ParsedSection(
+                clause_id=_fallback_id(source),
+                title=source,
+                text=body,
+                source=source,
+                document_title=document_title,
+                document_owner=owner,
+                document_revision=revision,
+                document_status=doc_status,
+                synthetic=synthetic,
+            )
         ]
 
     sections: list[ParsedSection] = []
@@ -50,6 +90,11 @@ def parse_markdown(text: str, source: str) -> list[ParsedSection]:
                 title=_normalise(match.group(2)),
                 text=body,
                 source=source,
+                document_title=document_title,
+                document_owner=owner,
+                document_revision=revision,
+                document_status=doc_status,
+                synthetic=synthetic,
             )
         )
     return sections
@@ -92,6 +137,11 @@ def chunk_sections(
                     text=body,
                     source=section.source,
                     section_path=section.title,
+                    document_title=section.document_title,
+                    document_owner=section.document_owner,
+                    document_revision=section.document_revision,
+                    document_status=section.document_status,
+                    synthetic=section.synthetic,
                 )
             )
             part += 1

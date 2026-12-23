@@ -4,28 +4,52 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const HAZARDS = {
   ppe_missing_helmet: "Missing head protection",
   ppe_missing_vest: "Missing hi-vis vest",
+  ppe_missing_mask: "Missing face covering",
   unauthorized_zone: "Restricted zone entry",
-  pedestrian_vehicle_proximity: "Worker–vehicle proximity",
+  pedestrian_vehicle_proximity: "Worker–moving plant proximity",
 };
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
 const DETECTION_COLORS = {
-  person: "#60a5fa",
-  helmet: "#34d399",
-  vest: "#fbbf24",
-  negative: "#f87171",
-  other: "#94a3b8",
+  person: "#3f7e9c",
+  helmet: "#3d8b68",
+  vest: "#c58a2a",
+  mask: "#6f7fb8",
+  negative: "#c0543c",
+  other: "#8f897e",
 };
 const REVIEWER_STORAGE = "vigil-reviewer";
+const AUTH_SYNC_KEY = "vigil-auth-sync";
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const SUPPORTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const SUPPORTED_IMAGE_EXTENSIONS = /\.(jpe?g|png|webp)$/i;
+const UNSUPPORTED_IMAGE_EXTENSIONS = /\.(heic|heif|gif|bmp|tiff?)$/i;
 
 const state = {
   stats: null,
+  statsError: 0,
   reports: [],
   view: "analyze",
   filters: { query: "", severity: "", hazard: "", needsReview: false },
   session: { frames: [], activeId: null, running: false, showAll: false, seq: 0 },
-  policy: { query: "", loaded: false, token: 0, body: null },
-  auth: { required: false, admin: false, method: "none" },
+  policy: { query: "", loaded: false, token: 0, body: null, mode: "library", library: null },
+  auth: {
+    required: false,
+    authenticated: false,
+    admin: false,
+    role: "visitor",
+    email: "",
+    method: "none",
+    tab: "login",
+  },
+  sidebar: {
+    policies: [],
+    recents: [],
+    policiesLoaded: false,
+    recentsLoaded: false,
+    recentsError: 0,
+  },
+  chat: { messages: [], pending: false, controller: null, seq: 0, suggestions: [] },
 };
 
 const el = (tag, className, text) => {
@@ -204,76 +228,269 @@ async function api(path, options = {}) {
         : Array.isArray(detail)
           ? "The request was not valid."
           : `Request failed (${response.status})`;
-    if (response.status === 401 && !skipAuthDialog) {
-      openAdminDialog("Administrator access required. Sign in to continue.");
+    if (response.status === 401) {
+      const hadSession = state.auth.authenticated;
+      if (hadSession) markSignedOut();
+      if (!skipAuthDialog) {
+        openAdminDialog(
+          hadSession ? "Your session ended. Sign in to continue." : "Sign in to continue.",
+          "login",
+        );
+      }
     }
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
   }
 
   return body;
 }
 
 /* -------------------------------------------------------------------------- */
-/* Administrator access                                                       */
+/* Account access                                                             */
 /* -------------------------------------------------------------------------- */
 
-function setAdminStatus(message, kind = "") {
-  const node = $("admin-status");
+const AUTH_TABS = ["login", "register", "admin"];
+
+function setAuthMessage(message, kind = "") {
+  const node = $("auth-message");
   if (!node) return;
-  node.textContent = message;
+  node.textContent = message || "";
+  node.classList.remove("ok", "error");
+  if (kind) node.classList.add(kind);
+  node.hidden = !message;
+}
+
+function setFormStatus(id, message, kind = "") {
+  const node = $(id);
+  if (!node) return;
+  node.textContent = message || "";
   node.classList.remove("ok", "error");
   if (kind) node.classList.add(kind);
 }
 
+function setAdminStatus(message, kind = "") {
+  setFormStatus("admin-status", message, kind);
+}
+
+function clearAuthForms() {
+  for (const id of ["account-password", "register-password", "admin-password"]) {
+    const field = $(id);
+    if (field) field.value = "";
+  }
+  for (const id of ["account-status", "register-status", "admin-status"]) {
+    setFormStatus(id, "");
+  }
+  setAuthMessage("");
+}
+
+function isOpenWorkspace(auth = state.auth) {
+  return Boolean(auth.authenticated && auth.role === "admin" && auth.method === "none");
+}
+
+function showAuthForms() {
+  return !state.auth.authenticated || isOpenWorkspace();
+}
+
 function renderAdminDialog() {
-  const { admin, method } = state.auth;
-  const form = $("admin-form");
+  const { authenticated, admin, method, role, email, tab } = state.auth;
+  const tabs = $("auth-tabs");
   const session = $("admin-session");
   const note = $("admin-note");
-  if (!form || !session || !note) return;
+  const form = $("admin-form");
+  if (!tabs || !session || !form || !note) return;
 
-  form.hidden = admin || method !== "password";
-  session.hidden = !admin;
-  note.hidden = admin || method === "password";
-  if (!admin && method === "token") {
-    note.textContent =
-      "This deployment uses an API token rather than a browser sign-in. Send Authorization: Bearer <token> from your client.";
-  } else if (!admin && method === "none") {
-    note.textContent =
-      "This local deployment has no administrator credential, so admin actions are open.";
+  const authFormsVisible = showAuthForms();
+  tabs.hidden = !authFormsVisible;
+  session.hidden = !authenticated;
+
+  if (authenticated) {
+    const copy = $("account-session-copy");
+    if (copy) {
+      if (role === "user") {
+        copy.textContent = `Signed in as ${email || "your account"}. Only your photos, findings, and chat are shown.`;
+      } else if (method === "none") {
+        copy.textContent =
+          "Local workspace with open administrator access. Create or sign in to a normal account to keep data private.";
+      } else {
+        copy.textContent =
+          "Signed in with administrator access. You can see the deployment-wide incident log and policies.";
+      }
+    }
+    const addPolicies = $("admin-add-policies");
+    if (addPolicies) addPolicies.hidden = !admin;
+    const signout = $("admin-signout");
+    if (signout) signout.hidden = role === "admin" && method === "none";
+  }
+
+  if (!authFormsVisible) {
+    for (const panel of $$(".auth-panel")) panel.hidden = true;
+    note.hidden = true;
+    form.hidden = true;
+    return;
+  }
+
+  const activeTab = AUTH_TABS.includes(tab) ? tab : "login";
+  for (const button of $$("[data-auth-tab]")) {
+    const active = button.dataset.authTab === activeTab;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
+  for (const panel of $$(".auth-panel")) {
+    panel.hidden = panel.id !== `auth-panel-${activeTab}`;
+  }
+
+  const adminReady = method === "password";
+  form.hidden = !(activeTab === "admin" && adminReady);
+  note.hidden = activeTab !== "admin" || adminReady;
+  if (activeTab === "admin" && !adminReady) {
+    if (method === "token") {
+      note.textContent =
+        "This deployment uses an API token for administrator actions. Send Authorization: Bearer <token> from your client. You can still use a normal account in the Sign in tab.";
+    } else if (method === "none") {
+      note.textContent =
+        "This local deployment has no administrator credential, so admin actions are open.";
+    } else {
+      note.textContent =
+        "Administrator password sign-in is not configured. Sign in with a normal account to use your private workspace.";
+    }
   }
 }
 
-function openAdminDialog(message = "") {
+function openAdminDialog(message = "", tab = "") {
+  if (AUTH_TABS.includes(tab)) state.auth.tab = tab;
   renderAdminDialog();
-  if (message) setAdminStatus(message, "error");
+  setAuthMessage(message, message ? "error" : "");
   openDialog($("admin-dialog"));
-  if (!state.auth.admin && state.auth.method === "password") {
-    setTimeout(() => $("admin-password")?.focus(), 60);
+  if (showAuthForms()) {
+    const active = AUTH_TABS.includes(state.auth.tab) ? state.auth.tab : "login";
+    const target =
+      active === "admin" && state.auth.method === "password"
+        ? $("admin-password")
+        : active === "register"
+          ? $("register-email")
+          : active === "login"
+            ? $("account-email")
+            : null;
+    setTimeout(() => target?.focus(), 60);
   }
+}
+
+function openAddPolicies() {
+  if (!state.auth.admin) {
+    openAdminDialog(
+      "Administrator access is required to add or replace policy documents.",
+      "admin",
+    );
+    return;
+  }
+  const adminDialog = $("admin-dialog");
+  if (adminDialog?.open) closeDialog(adminDialog);
+  setHint($("ingest-result"), "Markdown, plain text, or PDF.");
+  openDialog($("ingest-dialog"));
+  setTimeout(() => $("policy-files")?.focus(), 60);
 }
 
 function applyAuthUi() {
-  const admin = state.auth.admin;
+  const { admin, role, email, method } = state.auth;
   const label = $("api-access-label");
-  if (label) label.textContent = admin ? "Admin connected" : "Admin sign in";
-  $("api-access")?.classList.toggle("is-admin", admin);
+  if (label) {
+    label.textContent =
+      admin ? "Admin" : role === "user" ? email || "Account" : "Visitor";
+  }
+  const access = $("api-access");
+  if (access) {
+    access.title = admin
+      ? method === "none"
+        ? "Local open workspace"
+        : "Administrator account"
+      : role === "user"
+        ? `Account: ${email || "signed in"}`
+        : "Sign in or create an account";
+  }
+  const avatar = $("profile-avatar");
+  if (avatar) {
+    avatar.textContent = admin
+      ? "A"
+      : role === "user" && email
+        ? email.charAt(0).toUpperCase()
+        : "V";
+  }
+  access?.classList.toggle("is-admin", admin);
+  access?.classList.toggle("is-user", role === "user");
   for (const node of $$("[data-admin-only]")) node.hidden = !admin;
   renderAdminDialog();
 }
 
+function applyAuthStatus(status) {
+  state.auth.required = Boolean(status.required);
+  state.auth.authenticated = Boolean(status.authenticated);
+  state.auth.role = status.role || (state.auth.authenticated ? "admin" : "visitor");
+  state.auth.admin = state.auth.authenticated && state.auth.role === "admin";
+  state.auth.email = status.email || "";
+  state.auth.method = status.method || "none";
+}
+
+function authIdentity() {
+  const { authenticated, role, email, method } = state.auth;
+  return [authenticated ? "1" : "0", role, email || "", method].join("|");
+}
+
 async function loadAuth() {
   try {
-    const status = await api("/auth/status");
-    state.auth.required = Boolean(status.required);
-    state.auth.admin = Boolean(status.authenticated);
-    state.auth.method = status.method || "none";
+    const status = await api("/auth/status", { skipAuthDialog: true });
+    applyAuthStatus(status);
   } catch (error) {
+    state.auth.required = false;
+    state.auth.authenticated = false;
     state.auth.admin = false;
+    state.auth.role = "visitor";
+    state.auth.email = "";
+    state.auth.method = "none";
     console.error(error);
   }
   applyAuthUi();
   return state.auth;
+}
+
+function clearPrivateData({ keepFrames = false } = {}) {
+  state.reports = [];
+  state.stats = null;
+  state.statsError = 0;
+  state.sidebar.recents = [];
+  state.sidebar.recentsLoaded = false;
+  state.sidebar.recentsError = 0;
+  const detail = $("detail-body");
+  detail?.replaceChildren();
+  detail?.removeAttribute("data-event-id");
+  const detailTitle = $("detail-title");
+  if (detailTitle) detailTitle.textContent = "";
+  $("detail-chips")?.replaceChildren();
+  if ($("report-dialog")?.open) closeDialog($("report-dialog"));
+  const list = $("report-list");
+  if (list) list.replaceChildren();
+  const count = $("log-count");
+  if (count) count.textContent = "";
+  if (!keepFrames && state.session.frames.length) clearSession();
+  resetChat();
+  try {
+    localStorage.removeItem(REVIEWER_STORAGE);
+  } catch {
+    /* Clearing the reviewer hint is best effort. */
+  }
+  renderStats();
+  renderSidebarRecents();
+}
+
+function markSignedOut() {
+  if (!state.auth.authenticated) return;
+  state.auth.authenticated = false;
+  state.auth.admin = false;
+  state.auth.role = "visitor";
+  state.auth.email = "";
+  clearPrivateData();
+  applyAuthUi();
+  announceAuthChange();
 }
 
 function savePreviewFrames() {
@@ -287,13 +504,111 @@ function savePreviewFrames() {
 }
 
 async function afterAdminChange({ savePreviews = false } = {}) {
-  if (savePreviews) await savePreviewFrames();
+  if (savePreviews && state.auth.authenticated) await savePreviewFrames();
   await loadHealth();
-  if (state.view === "reports") await loadReports();
-  const detail = $("detail-body");
-  if ($("report-dialog")?.open && detail?.dataset.eventId) {
-    await openReport(detail.dataset.eventId, { keepOpen: true });
+  if (state.view === "reports") {
+    await loadReports();
+  } else {
+    await Promise.all([loadStats(), loadSidebarRecents()]);
   }
+  const detail = $("detail-body");
+  if ($("report-dialog")?.open) {
+    if (state.auth.authenticated && detail?.dataset.eventId) {
+      await openReport(detail.dataset.eventId, { keepOpen: true });
+    } else {
+      detail?.removeAttribute("data-event-id");
+      closeDialog($("report-dialog"));
+    }
+  }
+}
+
+let authChannel = null;
+let authSyncInFlight = false;
+let lastAuthSync = 0;
+try {
+  authChannel = "BroadcastChannel" in window ? new BroadcastChannel("vigil-auth") : null;
+} catch {
+  authChannel = null;
+}
+
+function announceAuthChange() {
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  if (authChannel) {
+    try {
+      authChannel.postMessage({ type: "auth-change", stamp });
+    } catch {
+      /* Cross-tab notification is best effort. */
+    }
+    return;
+  }
+  try {
+    localStorage.setItem(AUTH_SYNC_KEY, stamp);
+  } catch {
+    /* Cross-tab notification is best effort. */
+  }
+}
+
+async function syncAuthFromServer({ announce = false, force = false } = {}) {
+  if (authSyncInFlight) return;
+  if (!force && Date.now() - lastAuthSync < 1500) return;
+  authSyncInFlight = true;
+  lastAuthSync = Date.now();
+  try {
+    const before = authIdentity();
+    const status = await api("/auth/status", { skipAuthDialog: true });
+    applyAuthStatus(status);
+    if (before !== authIdentity()) {
+      clearPrivateData();
+      applyAuthUi();
+      await afterAdminChange();
+      if (announce) toast("Account changed in another tab.");
+    } else {
+      applyAuthUi();
+    }
+  } catch (error) {
+    console.error(error);
+  } finally {
+    authSyncInFlight = false;
+  }
+}
+
+function initAuthSync() {
+  if (authChannel) {
+    authChannel.onmessage = (event) => {
+      if (event.data?.type === "auth-change") {
+        void syncAuthFromServer({ announce: true, force: true });
+      }
+    };
+  } else {
+    window.addEventListener("storage", (event) => {
+      if (event.key === AUTH_SYNC_KEY) {
+        void syncAuthFromServer({ announce: true, force: true });
+      }
+    });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void syncAuthFromServer();
+  });
+  window.addEventListener("focus", () => void syncAuthFromServer());
+}
+
+async function onSignedIn(status, message) {
+  const hadSession = state.auth.authenticated;
+  state.auth.authenticated = Boolean(status.authenticated);
+  state.auth.required = true;
+  state.auth.role = status.role || "admin";
+  state.auth.admin = state.auth.authenticated && state.auth.role === "admin";
+  state.auth.email = status.email || "";
+  state.auth.tab = "login";
+  clearAuthForms();
+  if (hadSession) clearPrivateData();
+  else clearPrivateData({ keepFrames: true });
+  applyAuthUi();
+  closeDialog($("admin-dialog"));
+  toast(message);
+  announceAuthChange();
+  await loadAuth();
+  await afterAdminChange({ savePreviews: true });
 }
 
 async function signIn(event) {
@@ -308,26 +623,91 @@ async function signIn(event) {
   }
 
   button.disabled = true;
+  setAuthMessage("");
   setAdminStatus("Signing in…");
   try {
-    await api("/auth/login", {
+    const body = await api("/auth/login", {
       method: "POST",
       body: JSON.stringify({ password }),
       skipAuthDialog: true,
     });
-    state.auth.admin = true;
-    state.auth.method = "password";
     field.value = "";
-    applyAuthUi();
     setAdminStatus("");
-    closeDialog($("admin-dialog"));
-    toast("Administrator access granted.");
-    await afterAdminChange({ savePreviews: true });
+    await onSignedIn(body, "Administrator access granted.");
   } catch (error) {
-    state.auth.admin = false;
-    applyAuthUi();
     setAdminStatus(error.message || "Sign-in failed.", "error");
     field.select();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function signInAccount(event) {
+  event.preventDefault();
+  const button = $("account-signin");
+  const emailField = $("account-email");
+  const passwordField = $("account-password");
+  const email = emailField.value.trim();
+  const password = passwordField.value;
+  if (!email || !password) {
+    setFormStatus("account-status", "Enter your email and password.", "error");
+    (email ? passwordField : emailField).focus();
+    return;
+  }
+
+  button.disabled = true;
+  setAuthMessage("");
+  setFormStatus("account-status", "Signing in…");
+  try {
+    const body = await api("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+      skipAuthDialog: true,
+    });
+    passwordField.value = "";
+    setFormStatus("account-status", "");
+    await onSignedIn(body, "Signed in.");
+  } catch (error) {
+    setFormStatus("account-status", error.message || "Sign-in failed.", "error");
+    passwordField.select();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function registerAccount(event) {
+  event.preventDefault();
+  const button = $("register-create");
+  const emailField = $("register-email");
+  const passwordField = $("register-password");
+  const email = emailField.value.trim();
+  const password = passwordField.value;
+  if (!email || password.length < 8) {
+    setFormStatus(
+      "register-status",
+      "Enter an email and a password of at least 8 characters.",
+      "error",
+    );
+    (email ? passwordField : emailField).focus();
+    return;
+  }
+
+  button.disabled = true;
+  setAuthMessage("");
+  setFormStatus("register-status", "Creating your account…");
+  try {
+    const body = await api("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+      skipAuthDialog: true,
+    });
+    emailField.value = "";
+    passwordField.value = "";
+    setFormStatus("register-status", "");
+    await onSignedIn(body, "Account created. Your workspace is private.");
+  } catch (error) {
+    setFormStatus("register-status", error.message || "Could not create the account.", "error");
+    passwordField.select();
   } finally {
     button.disabled = false;
   }
@@ -336,15 +716,22 @@ async function signIn(event) {
 async function signOut() {
   const button = $("admin-signout");
   button.disabled = true;
+  setAuthMessage("");
   try {
     await api("/auth/logout", { method: "POST", skipAuthDialog: true });
+    state.auth.authenticated = false;
     state.auth.admin = false;
+    state.auth.role = "visitor";
+    state.auth.email = "";
+    clearPrivateData();
     applyAuthUi();
+    announceAuthChange();
+    await loadAuth();
     closeDialog($("admin-dialog"));
     toast("Signed out.");
     await afterAdminChange();
   } catch (error) {
-    setAdminStatus(error.message || "Could not sign out.", "error");
+    setAuthMessage(error.message || "Could not sign out.", "error");
   } finally {
     button.disabled = false;
   }
@@ -380,7 +767,15 @@ function renderStats() {
   const badge = $("review-badge");
 
   if (!stats) {
-    if (summary) summary.textContent = "Loading incidents…";
+    if (summary) {
+      if (state.auth.required && !state.auth.authenticated) {
+        summary.textContent = "Sign in to view saved incidents.";
+      } else if (state.statsError) {
+        summary.textContent = "Could not load the incident summary.";
+      } else {
+        summary.textContent = "Loading incidents…";
+      }
+    }
     if (badge) badge.hidden = true;
     return;
   }
@@ -409,12 +804,143 @@ function renderStats() {
 
 async function loadStats() {
   try {
-    state.stats = await api("/stats");
-    renderStats();
+    state.stats = await api("/stats", { skipAuthDialog: true });
+    state.statsError = 0;
   } catch (error) {
-    renderStats();
+    state.stats = null;
+    state.statsError = error.status || -1;
+  }
+  renderStats();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Sidebar lists                                                              */
+/* -------------------------------------------------------------------------- */
+
+function renderSidebarPinned() {
+  const container = $("sidebar-pinned");
+  if (!container) return;
+  container.replaceChildren();
+  if (!state.sidebar.policiesLoaded) {
+    container.append(
+      el("div", "sidebar-skeleton"),
+      el("div", "sidebar-skeleton short"),
+    );
+    return;
+  }
+  const documents = state.sidebar.policies.slice(0, 3);
+  if (!documents.length) {
+    container.append(el("p", "sidebar-empty", "No policies"));
+    return;
+  }
+  for (const document of documents) {
+    const title = document.title || sourceLabel(document.source);
+    const label = document.source ? sourceLabel(document.source) : title;
+    const button = el("button", "sidebar-item sidebar-policy");
+    button.type = "button";
+    button.title = title;
+    button.append(
+      svgIcon("#i-file"),
+      el("span", "sidebar-item-label", label),
+    );
+    button.addEventListener("click", () => openPinnedPolicy(document.source, title));
+    container.append(button);
+  }
+}
+
+async function loadSidebarPolicies() {
+  try {
+    const body = await api("/policies");
+    state.sidebar.policies = body.documents || [];
+  } catch (error) {
+    state.sidebar.policies = [];
     console.error(error);
   }
+  state.sidebar.policiesLoaded = true;
+  renderSidebarPinned();
+}
+
+function renderSidebarRecents() {
+  const container = $("sidebar-recents");
+  if (!container) return;
+  container.replaceChildren();
+  if (!state.sidebar.recentsLoaded) {
+    container.append(
+      el("div", "sidebar-skeleton"),
+      el("div", "sidebar-skeleton medium"),
+      el("div", "sidebar-skeleton short"),
+    );
+    return;
+  }
+  const reports = state.sidebar.recents.slice(0, 5);
+  if (!reports.length) {
+    const locked = state.auth.required && !state.auth.authenticated;
+    container.append(
+      el("p", "sidebar-empty", locked ? "Sign in to view saved checks" : "No checks yet"),
+    );
+    return;
+  }
+  for (const report of reports) {
+    const button = el("button", "sidebar-item sidebar-recent");
+    button.type = "button";
+    button.title = `${report.hazard_label} — ${formatShortDate(report.captured_at)}`;
+    button.append(
+      el("span", `recent-dot ${report.severity || ""}`),
+      el("span", "sidebar-item-label", report.hazard_label || report.hazard || "Incident"),
+    );
+    button.addEventListener("click", () => openRecentReport(report.event_id));
+    container.append(button);
+  }
+}
+
+async function loadSidebarRecents() {
+  try {
+    state.sidebar.recents = await api("/reports?limit=6", { skipAuthDialog: true });
+    state.sidebar.recentsError = 0;
+  } catch (error) {
+    state.sidebar.recents = [];
+    state.sidebar.recentsError = error.status || -1;
+  }
+  state.sidebar.recentsLoaded = true;
+  renderSidebarRecents();
+}
+
+function openRecentReport(eventId) {
+  if (!eventId) return;
+  navigate("reports");
+  openReport(eventId);
+}
+
+async function openPinnedPolicy(source, title) {
+  navigate("policies");
+  if (!state.policy.loaded || state.policy.mode !== "library") await loadPolicyLibrary();
+  let cards = $$("#policy-results .doc-card");
+  for (let attempt = 0; !cards.length && attempt < 30; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    cards = $$("#policy-results .doc-card");
+  }
+  const match = cards.find((card) => card.dataset.source === source) || cards[0];
+  if (!match) return;
+  match.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+  match.classList.add("is-highlighted");
+  setTimeout(() => match.classList.remove("is-highlighted"), 1800);
+  const heading = match.querySelector("h3");
+  if (heading) heading.title = title;
+}
+
+function setSidebarCollapsed(collapsed) {
+  document.body.classList.toggle("sidebar-collapsed", collapsed);
+  const expand = $("sidebar-expand");
+  if (expand) {
+    expand.hidden = !collapsed;
+    expand.setAttribute("aria-expanded", String(!collapsed));
+  }
+  try {
+    localStorage.setItem("vigil-sidebar-collapsed", collapsed ? "1" : "0");
+  } catch {
+    /* Collapse persistence is optional. */
+  }
+  syncNavIndicator();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -489,7 +1015,7 @@ function showView(view) {
     loadReports();
   }
   if (view === "policies") {
-    ensurePolicySearch();
+    ensurePolicyLibrary();
   }
 }
 
@@ -568,32 +1094,80 @@ function renderSessionStatus() {
 
 const DETECTION_LABELS = {
   person: "Person",
+  worker: "Person",
   helmet: "Helmet",
   hardhat: "Helmet",
   "hard hat": "Helmet",
+  "safety helmet": "Helmet",
   vest: "Hi-vis vest",
   "safety vest": "Hi-vis vest",
+  "hi-vis": "Hi-vis vest",
+  mask: "Face covering",
+  "face mask": "Face covering",
+  "face covering": "Face covering",
+  respirator: "Face covering",
+  machinery: "Plant",
+  vehicle: "Vehicle",
+  forklift: "Forklift",
+  truck: "Truck",
+  excavator: "Excavator",
+  loader: "Loader",
+  crane: "Crane",
+  plant: "Plant",
+  cone: "Safety cone",
+  "safety cone": "Safety cone",
   "no-hardhat": "No head protection",
   "no-helmet": "No head protection",
+  no_helmet: "No head protection",
+  no_hardhat: "No head protection",
   "no-safety vest": "No hi-vis vest",
   "no-vest": "No hi-vis vest",
+  no_vest: "No hi-vis vest",
+  no_safety_vest: "No hi-vis vest",
+  "no-mask": "No face covering",
+  no_mask: "No face covering",
 };
 
 const NEGATIVE_DETECTIONS = new Set([
   "no-hardhat",
   "no-helmet",
+  "no_helmet",
+  "no_hardhat",
   "no-safety vest",
   "no-vest",
+  "no_vest",
+  "no_safety_vest",
+  "no-mask",
+  "no_mask",
 ]);
 
+const HELMET_LABELS = new Set(["helmet", "hardhat", "hard hat", "safety helmet"]);
+const VEST_LABELS = new Set(["vest", "safety vest", "hi-vis", "hi_vis"]);
+const MASK_LABELS = new Set(["mask", "face mask", "face_mask", "face covering", "respirator"]);
+const PLANT_LABELS = new Set([
+  "machinery",
+  "vehicle",
+  "forklift",
+  "truck",
+  "excavator",
+  "loader",
+  "crane",
+  "plant",
+  "telehandler",
+]);
+const CONE_LABELS = new Set(["cone", "safety cone", "traffic cone"]);
+
 function detectionName(label) {
-  return DETECTION_LABELS[label] || label.replace(/[-_]/g, " ");
+  return DETECTION_LABELS[label] || String(label).replace(/[-_]/g, " ");
 }
 
 function labelColor(label) {
   if (NEGATIVE_DETECTIONS.has(label) || label.includes("violation")) {
     return DETECTION_COLORS.negative;
   }
+  if (HELMET_LABELS.has(label)) return DETECTION_COLORS.helmet;
+  if (VEST_LABELS.has(label)) return DETECTION_COLORS.vest;
+  if (MASK_LABELS.has(label)) return DETECTION_COLORS.mask;
   return DETECTION_COLORS[label] || DETECTION_COLORS.other;
 }
 
@@ -694,22 +1268,33 @@ function renderDetectionSummary(detections) {
     return;
   }
 
-  const counts = { person: 0, helmet: 0, vest: 0, negative: 0 };
+  const counts = {
+    person: 0,
+    helmet: 0,
+    vest: 0,
+    mask: 0,
+    plant: 0,
+    cone: 0,
+    negative: 0,
+  };
   for (const detection of detections) {
-    if (detection.label === "person") counts.person += 1;
-    else if (detection.label === "helmet" || detection.label === "hardhat" || detection.label === "hard hat") {
-      counts.helmet += 1;
-    } else if (detection.label === "vest" || detection.label === "safety vest") {
-      counts.vest += 1;
-    } else if (NEGATIVE_DETECTIONS.has(detection.label)) {
-      counts.negative += 1;
-    }
+    const label = detection.label;
+    if (label === "person" || label === "worker") counts.person += 1;
+    else if (HELMET_LABELS.has(label)) counts.helmet += 1;
+    else if (VEST_LABELS.has(label)) counts.vest += 1;
+    else if (MASK_LABELS.has(label)) counts.mask += 1;
+    else if (PLANT_LABELS.has(label)) counts.plant += 1;
+    else if (CONE_LABELS.has(label)) counts.cone += 1;
+    else if (NEGATIVE_DETECTIONS.has(label)) counts.negative += 1;
   }
 
   const parts = [];
   if (counts.person) parts.push(plural(counts.person, "person", "people"));
   if (counts.helmet) parts.push(plural(counts.helmet, "helmet"));
   if (counts.vest) parts.push(plural(counts.vest, "hi-vis vest"));
+  if (counts.mask) parts.push(plural(counts.mask, "face covering"));
+  if (counts.plant) parts.push(plural(counts.plant, "plant item"));
+  if (counts.cone) parts.push(plural(counts.cone, "safety cone"));
   if (counts.negative) parts.push(`${counts.negative} PPE ${counts.negative === 1 ? "issue" : "issues"}`);
 
   node.hidden = parts.length === 0;
@@ -722,6 +1307,10 @@ function renderActiveFrame() {
   const wrap = $("preview-wrap");
   const drop = $("drop");
   const frameMeta = $("frame-meta");
+  const frameWarnings = $("frame-warnings");
+
+  frameWarnings.hidden = true;
+  frameWarnings.textContent = "";
 
   if (!frame) {
     wrap.hidden = true;
@@ -751,6 +1340,12 @@ function renderActiveFrame() {
     $("detection-summary").hidden = true;
     clearOverlay();
     return;
+  }
+
+  const warnings = result.image?.warnings || result.warnings || [];
+  if (warnings.length) {
+    frameWarnings.textContent = warnings.join(" ");
+    frameWarnings.hidden = false;
   }
 
   renderDetectionSummary(result.detections);
@@ -851,7 +1446,7 @@ function renderSessionSummary(reports, done) {
   copy.append(
     el("span", `session-kicker${urgent ? " urgent" : ""}`, kicker),
     el("h3", null, headline),
-    el("p", null, saved ? `${scope}.` : `${scope} · not saved (admin sign-in required).`),
+    el("p", null, saved ? `${scope}.` : `${scope} · not saved (sign in to save).`),
   );
 
   const side = el("div", "session-summary-side");
@@ -888,6 +1483,7 @@ function renderSessionSummary(reports, done) {
 }
 
 function renderSessionReports() {
+  renderChatContext();
   const container = $("reports");
   const frames = state.session.frames;
   const done = framesWithResults();
@@ -915,7 +1511,7 @@ function renderSessionReports() {
       empty,
       icon,
       el("h3", null, "No findings yet"),
-      el("p", null, "Add a site photo to see hazards, severity, and the policy behind each finding."),
+      el("p", null, "Add a site photo to check for hazards."),
     );
     container.append(empty);
     revealList(container, "empty:none");
@@ -967,6 +1563,96 @@ function incidentSummary(report) {
   return text;
 }
 
+function svgIcon(href) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", href);
+  svg.append(use);
+  return svg;
+}
+
+function citationCard(citation, { compact = false } = {}) {
+  const card = el(
+    "article",
+    `citation-card ${citation.verified ? "is-verified" : "is-unverified"}${compact ? " compact" : ""}`,
+  );
+
+  const head = el("div", "citation-card-head");
+  const identity = el("div", "citation-card-id");
+  identity.append(el("code", "clause-id", citation.clause_id || "—"));
+  identity.append(el("h4", "citation-card-title", citation.title || citation.source || "Policy clause"));
+  head.append(identity);
+
+  const flags = el("div", "citation-flags");
+  if (citation.verified) flags.append(el("span", "flag verified", "Verified"));
+  else if (citation.text) flags.append(el("span", "flag failed", "Unverified"));
+  if (citation.quote_verified) flags.append(el("span", "flag quote", "Verbatim quote"));
+  if (citation.applicable) flags.append(el("span", "flag applicable", "Applicable clause"));
+  else if (citation.text) flags.append(el("span", "flag warn", "Topic not matched"));
+  if (citation.synthetic) flags.append(el("span", "flag synthetic", "Synthetic demo corpus"));
+  if (flags.childNodes.length) head.append(flags);
+  card.append(head);
+
+  const docBits = [citation.document_title || sourceLabel(citation.source)];
+  if (citation.document_owner) docBits.push(citation.document_owner);
+  if (citation.document_revision) docBits.push(citation.document_revision);
+  if (citation.document_status) docBits.push(citation.document_status);
+  card.append(el("p", "citation-doc", docBits.filter(Boolean).join(" · ")));
+  if (citation.section_path) card.append(el("p", "citation-section", `Section: ${citation.section_path}`));
+
+  if (citation.quote) {
+    const quote = el("blockquote", "citation-quote");
+    quote.append(
+      el("span", "quote-mark", "“"),
+      document.createTextNode(citation.quote),
+      el("span", "quote-mark", "”"),
+    );
+    card.append(quote);
+  }
+
+  if (citation.text) {
+    const full = el("div", "citation-text");
+    full.append(el("span", "citation-text-label", "Full clause text"));
+    const paragraph = el("p");
+    appendInlineMarkup(paragraph, citation.text);
+    full.append(paragraph);
+    if (compact) {
+      const more = el("details", "citation-more");
+      more.append(el("summary", null, "Read full clause text"), full);
+      card.append(more);
+    } else {
+      card.append(full);
+    }
+  } else if (!citation.quote) {
+    card.append(el("p", "muted", "No clause text was available for this citation."));
+  }
+  return card;
+}
+
+const RULE_STATUS_LABELS = { pass: "Pass", warn: "Review", fail: "Fail" };
+const RULE_STATUS_ICONS = { pass: "#i-check", warn: "#i-alert", fail: "#i-x" };
+
+function ruleChecksList(checks) {
+  const list = el("ul", "rule-checks");
+  for (const check of checks) {
+    const status = RULE_STATUS_LABELS[check.status] ? check.status : "warn";
+    const item = el("li", `rule-check ${status}`);
+    const pill = el("span", `rule-status ${status}`);
+    pill.append(svgIcon(RULE_STATUS_ICONS[status]), document.createTextNode(RULE_STATUS_LABELS[status]));
+    const copy = el("div", "rule-copy");
+    copy.append(
+      el("strong", null, check.label || check.id || "Check"),
+      el("span", null, check.detail || ""),
+    );
+    item.append(pill, copy);
+    list.append(item);
+  }
+  return list;
+}
+
 function reportCard(report, saved = true) {
   const card = el("article", `report sev-${report.severity}`);
   const top = el("div", "report-top");
@@ -989,6 +1675,21 @@ function reportCard(report, saved = true) {
 
   card.append(top, el("p", "summary", incidentSummary(report)), meta);
 
+  if (report.citations?.length) {
+    const basis = el("div", "report-basis");
+    for (const citation of report.citations) {
+      const row = el("div", "report-basis-row");
+      row.append(
+        el("code", null, citation.clause_id),
+        el("span", "report-basis-title", citation.title || "Policy clause"),
+      );
+      if (citation.verified) row.append(el("span", "flag verified", "Verified"));
+      else row.append(el("span", "flag failed", "Unverified"));
+      basis.append(row);
+    }
+    card.append(basis);
+  }
+
   const details = el("details", "report-details");
   const summary = el("summary");
   const counts = [];
@@ -998,6 +1699,9 @@ function reportCard(report, saved = true) {
   if (report.citations?.length) {
     counts.push(plural(report.citations.length, "policy citation"));
   }
+  if (report.rule_checks?.length) {
+    counts.push(plural(report.rule_checks.length, "rule check"));
+  }
   summary.append(
     el("span", "report-details-label", "Evidence & next steps"),
     el("span", "report-details-count", counts.join(" · ") || "Details"),
@@ -1005,11 +1709,6 @@ function reportCard(report, saved = true) {
   details.append(summary);
 
   const body = el("div", "report-details-body");
-  if (report.rationale) {
-    const why = el("div", "report-detail-block");
-    why.append(el("h4", null, "Why this severity"), el("p", null, report.rationale));
-    body.append(why);
-  }
 
   if (report.required_actions?.length) {
     const actions = el("div", "report-detail-block");
@@ -1020,38 +1719,46 @@ function reportCard(report, saved = true) {
     body.append(actions);
   }
 
+  const checks = el("div", "report-detail-block");
+  checks.append(el("h4", null, "Rule checks"));
+  if (report.rule_checks?.length) {
+    checks.append(ruleChecksList(report.rule_checks));
+  } else {
+    checks.append(el("p", "muted", "No rule checks were recorded for this finding."));
+  }
+  body.append(checks);
+
   const cites = el("div", "report-detail-block");
   cites.append(el("h4", null, "Policy basis"));
   if (report.citations?.length) {
-    for (const citation of report.citations) {
-      const cite = el("div", "report-cite");
-      const head = el("div", "report-cite-head");
-      head.append(
-        el("code", null, citation.clause_id),
-        el("span", null, citation.title || citation.source || "policy clause"),
-      );
-      cite.append(head);
-      if (citation.quote) cite.append(el("blockquote", null, `“${citation.quote}”`));
-      cites.append(cite);
-    }
+    for (const citation of report.citations) cites.append(citationCard(citation));
   } else {
     cites.append(el("p", "muted", "No verified citations returned."));
   }
   body.append(cites);
 
+  if (report.rationale) {
+    const why = el("div", "report-detail-block");
+    why.append(el("h4", null, "Why this severity"), el("p", null, report.rationale));
+    body.append(why);
+  }
+
   details.append(body);
   card.append(details);
 
   const foot = el("div", "report-foot");
-  const open = el("button", "report-link", saved ? "Open incident →" : "Admin sign in to save →");
+  const open = el("button", "report-link", saved ? "Open incident →" : "Sign in to save →");
   open.type = "button";
   open.addEventListener("click", () => {
     if (!saved) {
-      if (state.auth.admin) {
+      if (state.auth.authenticated) {
         toast("Saving this preview…");
         savePreviewFrames();
       } else {
-        openAdminDialog("Sign in to save this preview.");
+        openAdminDialog(
+          "Sign in to save this finding to your private workspace.",
+          "login",
+        );
       }
       return;
     }
@@ -1060,29 +1767,653 @@ function reportCard(report, saved = true) {
   });
   foot.append(open);
   if (!saved) {
-    card.append(el("p", "muted preview-note", "Preview only — this finding is not in the incident log."));
+    card.append(
+      el("p", "muted preview-note", "Preview only — sign in to save this finding to your account."),
+    );
   }
   card.append(foot);
   return card;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Policy chat                                                                */
+/* -------------------------------------------------------------------------- */
+
+const CHAT_WELCOME = "Ask about this photo, these findings, or the indexed policy.";
+const CHAT_IMAGE_MAX_SIDE = 1024;
+const CHAT_IMAGE_QUALITY = 0.82;
+const CHAT_IMAGE_MAX_CHARS = 2500000;
+
+function chatFindings() {
+  return scopedReports().map(({ report }) => report);
+}
+
+function chatFrame() {
+  const active = activeFrame();
+  if (active?.result) return active;
+  return scopedReports()[0]?.frame || active || null;
+}
+
+function chatDetectionSummary(detections, limit = 8) {
+  const counts = new Map();
+  for (const detection of detections || []) {
+    const label = detectionName(detection.label);
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .slice(0, limit)
+    .map(([label, count]) => `${count} ${label}`)
+    .join(", ");
+}
+
+function chatDescription(frame, reports) {
+  if (!frame?.result) return "";
+  const result = frame.result;
+  const width = result.frame?.width || result.image?.width || "?";
+  const height = result.frame?.height || result.image?.height || "?";
+  const bits = [`Photo ${frame.name} (${width}x${height}).`];
+  const detections = result.detections || [];
+  if (detections.length) {
+    const summary = chatDetectionSummary(detections);
+    bits.push(`${plural(detections.length, "detection")}: ${summary || "unlabeled objects"}.`);
+  }
+  if (reports.length) {
+    const findingBits = reports.slice(0, 12).map((report) => {
+      const label = report.hazard_label || HAZARDS[report.hazard] || report.hazard;
+      const review = report.needs_human_review ? ", human review" : "";
+      return `${label} (${report.severity}${review})`;
+    });
+    bits.push(`Findings: ${findingBits.join("; ")}.`);
+  } else {
+    bits.push("No hazards were flagged in this photo.");
+  }
+  const warnings = result.image?.warnings || result.warnings || [];
+  if (warnings.length) bits.push(`Image notes: ${warnings.join(" ")}`);
+  return bits.join(" ").slice(0, 1500);
+}
+
+function chatContextPayload() {
+  const reports = chatFindings();
+  const frame = chatFrame();
+  return {
+    frame_ref: String(frame?.name || frame?.result?.frame?.frame_ref || "").slice(0, 256),
+    description: chatDescription(frame, reports),
+    findings: reports.slice(0, 12).map((report) => {
+      const clauseIds = [];
+      for (const citation of report.citations || []) {
+        const clauseId = String(citation.clause_id || "").slice(0, 32);
+        if (clauseId && !clauseIds.includes(clauseId) && clauseIds.length < 8) {
+          clauseIds.push(clauseId);
+        }
+      }
+      return {
+        hazard: String(report.hazard || "").slice(0, 64),
+        hazard_label: String(report.hazard_label || HAZARDS[report.hazard] || "").slice(0, 160),
+        severity: String(report.severity || "").slice(0, 16),
+        summary: incidentSummary(report).slice(0, 600),
+        required_actions: (report.required_actions || [])
+          .slice(0, 8)
+          .map((action) => String(action).slice(0, 240)),
+        clause_ids: clauseIds,
+        needs_human_review: Boolean(report.needs_human_review),
+      };
+    }),
+  };
+}
+
+function loadChatImage(url) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Could not load the photo for chat."));
+    image.src = url;
+  });
+}
+
+async function renderChatImage(frame) {
+  if (!frame?.url) return "";
+  const image = await loadChatImage(frame.url);
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  if (!width || !height) return "";
+  let scale = Math.min(1, CHAT_IMAGE_MAX_SIDE / Math.max(width, height));
+  let quality = CHAT_IMAGE_QUALITY;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return "";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    if (
+      dataUrl.startsWith("data:image/jpeg;base64,") &&
+      dataUrl.length <= CHAT_IMAGE_MAX_CHARS
+    ) {
+      return dataUrl;
+    }
+    scale *= 0.75;
+    quality = Math.max(0.55, quality - 0.1);
+  }
+  return "";
+}
+
+function chatImageDataUrl(frame) {
+  if (!frame?.url) return Promise.resolve("");
+  if (frame.chatImageDataUrl) return Promise.resolve(frame.chatImageDataUrl);
+  if (!frame.chatImagePromise) {
+    frame.chatImagePromise = renderChatImage(frame)
+      .then((value) => {
+        frame.chatImageDataUrl = value;
+        return value;
+      })
+      .catch(() => "")
+      .finally(() => {
+        frame.chatImagePromise = null;
+      });
+  }
+  return frame.chatImagePromise;
+}
+
+function defaultChatSuggestions() {
+  if (chatFindings().length) {
+    return [
+      "What is happening in this photo?",
+      "What should I do first?",
+      "Which clauses apply to these findings?",
+    ];
+  }
+  return [
+    "What PPE is required?",
+    "Face covering rules",
+    "Restricted-zone rules",
+  ];
+}
+
+function renderChatContext() {
+  const node = $("chat-context");
+  if (!node) return;
+  const reports = chatFindings();
+  const frame = chatFrame();
+  node.replaceChildren();
+
+  if (reports.length) {
+    const pill = el("span", "chat-context-pill live");
+    pill.append(
+      el("span", "context-dot"),
+      document.createTextNode(`${frame?.name || "Current photo"} · ${plural(reports.length, "finding")}`),
+    );
+    const counts = severitySummary(reports);
+    const order = Object.entries(counts).sort(
+      (a, b) => (SEVERITY_ORDER[a[0]] ?? 9) - (SEVERITY_ORDER[b[0]] ?? 9),
+    );
+    node.append(pill);
+    if (order.length) {
+      node.append(
+        el("span", "chat-context-note", order.map(([severity, count]) => `${count} ${severity}`).join(" · ")),
+      );
+    }
+  } else if (frame) {
+    const analyzing = frame.status !== "done" && frame.status !== "error";
+    const pill = el("span", `chat-context-pill${analyzing ? " live" : ""}`);
+    const label = analyzing ? `${frame.name} · checking` : `${frame.name} · no findings`;
+    pill.append(el("span", "context-dot"), document.createTextNode(label));
+    node.append(pill);
+  } else {
+    const pill = el("span", "chat-context-pill");
+    pill.append(el("span", "context-dot"), document.createTextNode("Policy only"));
+    node.append(pill);
+  }
+
+  if (state.chat.messages.length === 0 && !state.chat.pending) {
+    state.chat.suggestions = defaultChatSuggestions();
+    renderChatSuggestions();
+  }
+}
+
+function renderChatAnswer(container, text) {
+  const lines = String(text || "").split("\n");
+  let list = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      list = null;
+      continue;
+    }
+    if (line.startsWith("- ")) {
+      if (!list) {
+        list = el("ul", "chat-list");
+        container.append(list);
+      }
+      const item = el("li");
+      appendInlineMarkup(item, line.slice(2));
+      list.append(item);
+      continue;
+    }
+    list = null;
+    const paragraph = el("p");
+    appendInlineMarkup(paragraph, line);
+    container.append(paragraph);
+  }
+}
+
+function chatAssistantRow(bodyChildren) {
+  const row = el("div", "chat-message assistant");
+  const avatar = el("span", "chat-avatar");
+  avatar.append(svgIcon("#i-shield-check"));
+  const body = el("div", "chat-body");
+  body.append(...bodyChildren);
+  row.append(avatar, body);
+  return row;
+}
+
+function chatFollowUps(reply) {
+  const asked = new Set(
+    state.chat.messages
+      .filter((message) => message.role === "user")
+      .map((message) => String(message.content || "").trim().toLowerCase()),
+  );
+  const seen = new Set();
+  const questions = [];
+  for (const raw of reply?.follow_up_questions || []) {
+    const question = String(raw || "").trim().slice(0, 120);
+    const key = question.toLowerCase();
+    if (!question || asked.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    questions.push(question);
+    if (questions.length === 3) break;
+  }
+  return questions;
+}
+
+function chatFollowUpRow(questions) {
+  const row = el("div", "chat-followups");
+  row.setAttribute("aria-label", "Suggested follow-up questions");
+  for (const question of questions) {
+    const button = el("button", "chat-suggestion chat-followup", question);
+    button.type = "button";
+    button.dataset.question = question;
+    button.disabled = state.chat.pending;
+    row.append(button);
+  }
+  return row;
+}
+
+function chatMessageElement(message, { latest = false } = {}) {
+  if (message.role === "user") {
+    const row = el("div", "chat-message user");
+    row.append(el("div", "chat-bubble", message.content));
+    return row;
+  }
+
+  if (message.welcome) {
+    const bubble = el("div", "chat-bubble");
+    renderChatAnswer(bubble, message.content);
+    return chatAssistantRow([bubble]);
+  }
+
+  if (message.pending) {
+    const bubble = el("div", "chat-bubble");
+    const pending = el("div", "chat-pending");
+    const dots = el("span", "typing-dots");
+    for (let index = 0; index < 3; index += 1) dots.append(el("span"));
+    pending.append(dots, el("span", null, "Checking policy…"));
+    bubble.append(pending);
+    return chatAssistantRow([bubble]);
+  }
+
+  if (message.error) {
+    return chatAssistantRow([
+      el("div", "chat-error", message.content || "The policy chat is unavailable right now."),
+    ]);
+  }
+
+  const reply = message.reply;
+  if (!reply) {
+    const bubble = el("div", "chat-bubble");
+    renderChatAnswer(bubble, message.content);
+    return chatAssistantRow([bubble]);
+  }
+
+  const bubble = el("div", "chat-bubble");
+  renderChatAnswer(bubble, reply.answer || message.content);
+  const children = [bubble];
+
+  const metaRow = el("div", "chat-meta-row");
+  const mode = el(
+    "span",
+    `chat-mode${reply.mode === "model" ? " model" : ""}`,
+    reply.mode === "model" ? "Model-assisted" : "Local policy responder",
+  );
+  mode.title = reply.model ? `Responder: ${reply.model}` : "";
+  metaRow.append(mode);
+  if (reply.grounded) metaRow.append(el("span", "badge grounded", "Grounded"));
+  else if (!reply.citations?.length) metaRow.append(el("span", "badge", "No clause matched"));
+  else metaRow.append(el("span", "badge review", "Check citations"));
+  children.push(metaRow);
+
+  if (reply.notice) children.push(el("div", "chat-notice", reply.notice));
+
+  if (reply.citations?.length) {
+    const citations = el("div", "chat-citations");
+    citations.append(
+      el("span", "chat-citations-label", `Citations · ${reply.citations.length}`),
+    );
+    for (const citation of reply.citations) citations.append(citationCard(citation, { compact: true }));
+    children.push(citations);
+  }
+
+  if (latest) {
+    const followUps = chatFollowUps(reply);
+    if (followUps.length) children.push(chatFollowUpRow(followUps));
+  }
+
+  return chatAssistantRow(children);
+}
+
+function renderChatSuggestions() {
+  const node = $("chat-suggestions");
+  if (!node) return;
+  node.replaceChildren();
+  const showStarters = state.chat.messages.length === 0;
+  node.hidden = !showStarters;
+  if (!showStarters) return;
+  const suggestions = state.chat.suggestions?.length
+    ? state.chat.suggestions
+    : defaultChatSuggestions();
+  for (const question of suggestions.slice(0, 3)) {
+    const button = el("button", "chat-suggestion", question);
+    button.type = "button";
+    button.dataset.question = question;
+    button.disabled = state.chat.pending;
+    node.append(button);
+  }
+}
+
+function chatHeroElement() {
+  const wrap = el("div", "chat-hero");
+  wrap.append(el("h2", "chat-hero-title", "Check a site photo for safety risks"));
+  const actions = el("div", "home-actions");
+  const cards = [
+    {
+      key: "upload",
+      icon: "#i-upload",
+      title: "Upload photo",
+      hint: "Choose, drop or paste an image",
+    },
+    {
+      key: "camera",
+      icon: "#i-camera",
+      title: "Take site photo",
+      hint: "Use this device's camera",
+    },
+    {
+      key: "sample",
+      icon: "#i-photo",
+      title: "Try sample photo",
+      hint: "See a check on a demo frame",
+    },
+  ];
+  for (const card of cards) {
+    const button = el("button", "home-action");
+    button.type = "button";
+    button.dataset.homeAction = card.key;
+    const icon = el("span", "home-action-icon");
+    icon.append(svgIcon(card.icon));
+    const copy = el("span", "home-action-copy");
+    copy.append(
+      el("strong", "home-action-title", card.title),
+      el("span", "home-action-hint", card.hint),
+    );
+    button.append(icon, copy);
+    button.addEventListener("click", () => {
+      if (card.key === "upload") $("file")?.click();
+      else if (card.key === "camera") $("camera-file")?.click();
+      else loadSample();
+    });
+    actions.append(button);
+  }
+  wrap.append(actions);
+  return wrap;
+}
+
+function renderChat({ scroll = false } = {}) {
+  const container = $("chat-messages");
+  if (!container) return;
+  const empty = state.chat.messages.length === 0 && !state.chat.pending;
+  const hasFrames = state.session.frames.length > 0;
+  container.replaceChildren();
+  container.classList.toggle("is-empty", empty);
+  container.classList.toggle("is-hero", empty && !hasFrames);
+  if (empty) {
+    if (!hasFrames) container.append(chatHeroElement());
+    else container.append(chatMessageElement({ role: "assistant", welcome: true, content: CHAT_WELCOME }));
+  }
+  for (let index = 0; index < state.chat.messages.length; index += 1) {
+    const message = state.chat.messages[index];
+    const latest = index === state.chat.messages.length - 1 && !state.chat.pending;
+    container.append(chatMessageElement(message, { latest }));
+  }
+  if (state.chat.pending) {
+    container.append(chatMessageElement({ role: "assistant", pending: true }));
+  }
+  syncAnalyzeLayout();
+  renderChatSuggestions();
+  if (scroll) {
+    requestAnimationFrame(() => {
+      const scroller = $("chat-scroll");
+      if (!scroller) return;
+      if (state.chat.pending) {
+        scroller.scrollTop = scroller.scrollHeight;
+        return;
+      }
+      const replies = scroller.querySelectorAll("#chat-messages .chat-message.assistant");
+      const latest = replies[replies.length - 1];
+      const tall = latest && latest.getBoundingClientRect().height > scroller.clientHeight * 0.8;
+      if (tall) {
+        const top =
+          latest.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top +
+          scroller.scrollTop;
+        scroller.scrollTop = Math.max(0, top - 4);
+      } else {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+    });
+  }
+}
+
+function resizeChatInput() {
+  const input = $("chat-input");
+  if (!input) return;
+  input.style.height = "auto";
+  input.style.height = `${Math.min(Math.max(input.scrollHeight, 42), 126)}px`;
+}
+
+function updateChatSendState() {
+  const send = $("chat-send");
+  const input = $("chat-input");
+  if (!send || !input) return;
+  send.disabled = state.chat.pending || !input.value.trim();
+}
+
+async function sendChatMessage(text) {
+  const input = $("chat-input");
+  const raw = String(text ?? input?.value ?? "").trim();
+  if (!raw || state.chat.pending) return;
+  if (raw.length > 1000) {
+    toast("Keep chat questions under 1,000 characters.", true);
+    return;
+  }
+
+  const history = state.chat.messages
+    .filter((message) => !message.error && message.content)
+    .slice(-8)
+    .map((message) => ({
+      role: message.role,
+      content: String(message.content).slice(0, 2000),
+    }));
+  const contextFrame = chatFrame();
+  const payload = {
+    message: raw,
+    history,
+    context: chatContextPayload(),
+  };
+
+  const token = ++state.chat.seq;
+  state.chat.messages.push({ role: "user", content: raw });
+  state.chat.pending = true;
+  state.chat.controller = new AbortController();
+  if (input) {
+    input.value = "";
+    resizeChatInput();
+  }
+  updateChatSendState();
+  renderChat({ scroll: true });
+
+  try {
+    const imageDataUrl = await chatImageDataUrl(contextFrame);
+    if (token !== state.chat.seq) return;
+    if (imageDataUrl) payload.context.image_data_url = imageDataUrl;
+    const reply = await api("/chat", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal: state.chat.controller.signal,
+      skipAuthDialog: true,
+    });
+    if (token !== state.chat.seq) return;
+    state.chat.messages.push({
+      role: "assistant",
+      content: reply.answer || "",
+      reply,
+    });
+  } catch (error) {
+    if (error.name === "AbortError" || token !== state.chat.seq) return;
+    state.chat.messages.push({
+      role: "assistant",
+      error: true,
+      content: error.message || "I couldn't reach the policy chat service. Please try again.",
+    });
+  } finally {
+    if (token === state.chat.seq) {
+      state.chat.pending = false;
+      state.chat.controller = null;
+      updateChatSendState();
+      renderChat({ scroll: true });
+      input?.focus();
+    }
+  }
+}
+
+function resetChat() {
+  state.chat.controller?.abort();
+  state.chat.seq += 1;
+  state.chat.messages = [];
+  state.chat.pending = false;
+  state.chat.controller = null;
+  state.chat.suggestions = defaultChatSuggestions();
+  const input = $("chat-input");
+  if (input) {
+    input.value = "";
+    resizeChatInput();
+  }
+  const scroller = $("chat-scroll");
+  if (scroller) scroller.scrollTop = 0;
+  updateChatSendState();
+  renderChat();
+  renderChatContext();
+}
+
+function wireChat() {
+  const form = $("chat-form");
+  const input = $("chat-input");
+  if (!form || !input) return;
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendChatMessage();
+  });
+  input.addEventListener("input", () => {
+    resizeChatInput();
+    updateChatSendState();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    sendChatMessage();
+  });
+  $("chat-clear")?.addEventListener("click", resetChat);
+  $("chat-suggestions")?.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-question]");
+    if (button) sendChatMessage(button.dataset.question);
+  });
+  $("chat-messages")?.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-question]");
+    if (button && !button.disabled) sendChatMessage(button.dataset.question);
+  });
+}
+
+function initChat() {
+  wireChat();
+  state.chat.suggestions = defaultChatSuggestions();
+  renderChat();
+  renderChatContext();
+  resizeChatInput();
+  updateChatSendState();
+}
+
+function syncAnalyzeLayout() {
+  const view = $("view-analyze");
+  if (!view) return;
+  const hasFrames = state.session.frames.length > 0;
+  const chatting = state.chat.messages.length > 0 || state.chat.pending;
+  view.classList.toggle("is-workspace", hasFrames);
+  view.classList.toggle("is-chatting", !hasFrames && chatting);
+  view.classList.toggle("is-home", !hasFrames && !chatting);
+}
+
 function refreshAnalyze() {
+  const view = $("view-analyze");
+  const hadFrames = Boolean(view?.classList.contains("is-workspace"));
+  syncAnalyzeLayout();
   renderQueue();
   renderActiveFrame();
   renderSessionReports();
   renderSessionStatus();
+  if (view && hadFrames !== (state.session.frames.length > 0)) renderChat();
 }
 
 function addFiles(fileList) {
   const files = [...fileList];
-  const accepted = files.filter(
-    (file) => file.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(file.name),
-  );
-  const rejected = files.length - accepted.length;
-  if (rejected) toast(`${plural(rejected, "file was", "files were")} not an image.`, true);
+  if (!files.length) return;
+
+  const accepted = [];
+  let notImages = 0;
+  let unsupported = 0;
+  let tooLarge = 0;
+  for (const file of files) {
+    const type = String(file.type || "").toLowerCase();
+    const name = String(file.name || "");
+    const typeOk = SUPPORTED_IMAGE_TYPES.includes(type);
+    const extOk = SUPPORTED_IMAGE_EXTENSIONS.test(name);
+    if (!typeOk && !extOk) {
+      if (type.startsWith("image/") || UNSUPPORTED_IMAGE_EXTENSIONS.test(name)) unsupported += 1;
+      else notImages += 1;
+      continue;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      tooLarge += 1;
+      continue;
+    }
+    accepted.push(file);
+  }
+
+  const problems = [];
+  if (notImages) problems.push(`${plural(notImages, "file was", "files were")} not an image`);
+  if (unsupported) problems.push("HEIC and other formats are not supported — export as JPEG, PNG, or WebP");
+  if (tooLarge) problems.push(`${plural(tooLarge, "photo is", "photos are")} over the 15 MB upload limit`);
+  if (problems.length) toast(`${problems.join(". ")}.`, true);
   if (!accepted.length) {
-    if (!files.length) return;
-    setStatus("Choose JPEG, PNG, or WebP images.", true);
+    if (!problems.length) setStatus("Choose JPEG, PNG, or WebP images.", true);
     return;
   }
 
@@ -1136,6 +2467,7 @@ async function analyzeFrame(frame) {
     if (state.session.frames.includes(frame)) {
       refreshAnalyze();
       loadStats();
+      if (frame.status === "done" && frame.result?.saved !== false) loadSidebarRecents();
     }
   }
 }
@@ -1187,6 +2519,22 @@ function clearSession() {
   renderSessionReports();
 }
 
+/**
+ * Start a fresh check: clear the active photo session, reset the conversation,
+ * and open the home canvas ready for a new image or question.
+ */
+function startNewImageSpace() {
+  navigate("analyze");
+  if (state.session.frames.length) clearSession();
+  resetChat();
+  syncAnalyzeLayout();
+  renderChat();
+  renderChatContext();
+  if (window.innerWidth > 900) {
+    setTimeout(() => $("chat-input")?.focus(), 40);
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Analyze: exports                                                            */
 /* -------------------------------------------------------------------------- */
@@ -1214,11 +2562,30 @@ function reportMarkdown(report) {
     for (const action of report.required_actions) lines.push(`- ${action}`);
   }
 
+  if (report.rule_checks?.length) {
+    lines.push("", "**Rule checks**", "");
+    for (const check of report.rule_checks) {
+      lines.push(`- ${check.label}: ${check.status.toUpperCase()} — ${check.detail}`);
+    }
+  }
+
   if (report.citations?.length) {
     lines.push("", "**Policy basis**", "");
     for (const citation of report.citations) {
-      const quote = citation.quote ? ` — “${citation.quote}”` : "";
-      lines.push(`- \`${citation.clause_id}\` ${citation.title}${quote}`);
+      const document = [
+        citation.document_title || citation.source,
+        citation.document_owner,
+        citation.document_revision,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const status = citation.verified ? "verified" : "unverified";
+      lines.push(
+        `- \`${citation.clause_id}\` ${citation.title} — ${document} (${status})`,
+      );
+      if (citation.quote) lines.push("", `  > ${citation.quote}`, "");
+      if (citation.text) lines.push(`  Full clause: ${citation.text}`);
+      if (citation.synthetic) lines.push("  Note: synthetic demonstration corpus, not statutory text.");
     }
   }
   return lines.join("\n");
@@ -1244,6 +2611,8 @@ function sessionMarkdown() {
       `- End-to-end: ${frame.ms} ms`,
       "",
     );
+    const imageWarnings = result.image?.warnings || result.warnings || [];
+    if (imageWarnings.length) lines.push(`- Image notice: ${imageWarnings.join(" ")}`, "");
     const reports = [...(result.reports || [])].sort(
       (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9),
     );
@@ -1260,8 +2629,15 @@ function sessionMarkdown() {
 /* Incident log                                                               */
 /* -------------------------------------------------------------------------- */
 
-function logEmpty(message) {
-  return append(el("div", "log-empty"), el("p", null, message));
+function logEmpty(message, actionLabel = "", onAction = null) {
+  const node = append(el("div", "log-empty"), el("p", null, message));
+  if (actionLabel && onAction) {
+    const button = el("button", "btn btn-secondary btn-sm", actionLabel);
+    button.type = "button";
+    button.addEventListener("click", onAction);
+    node.append(button);
+  }
+  return node;
 }
 
 function matchesFilters(report) {
@@ -1279,7 +2655,12 @@ function matchesFilters(report) {
     report.frame_ref,
     report.camera_id,
     report.event_id,
-    ...(report.citations || []).flatMap((citation) => [citation.clause_id, citation.title, citation.quote]),
+    ...(report.citations || []).flatMap((citation) => [
+      citation.clause_id,
+      citation.title,
+      citation.quote,
+      citation.document_title,
+    ]),
   ]
     .filter(Boolean)
     .join(" ")
@@ -1357,16 +2738,40 @@ function renderReportList({ animate = false } = {}) {
 async function loadReports() {
   try {
     const [reports, stats] = await Promise.all([
-      api("/reports?limit=200"),
-      api("/stats"),
+      api("/reports?limit=200", { skipAuthDialog: true }),
+      api("/stats", { skipAuthDialog: true }),
     ]);
     state.reports = reports;
     state.stats = stats;
+    state.statsError = 0;
+    state.sidebar.recents = reports.slice(0, 5);
+    state.sidebar.recentsLoaded = true;
+    state.sidebar.recentsError = 0;
     renderStats();
+    renderSidebarRecents();
     renderReportList({ animate: true });
   } catch (error) {
+    const locked = error.status === 401 || error.status === 403;
+    state.reports = [];
+    if (locked) {
+      state.stats = null;
+      state.statsError = error.status;
+      state.sidebar.recents = [];
+      state.sidebar.recentsLoaded = true;
+      state.sidebar.recentsError = error.status;
+      renderStats();
+      renderSidebarRecents();
+    }
     $("log-count").textContent = "";
-    $("report-list").replaceChildren(logEmpty(error.message || "Could not load the incident log."));
+    $("report-list").replaceChildren(
+      locked && state.auth.required && !state.auth.authenticated
+        ? logEmpty(
+            "Sign in to view the incident log.",
+            "Sign in",
+            () => openAdminDialog("", "login"),
+          )
+        : logEmpty(error.message || "Could not load the incident log."),
+    );
   }
 }
 
@@ -1396,16 +2801,16 @@ function buildCitations(report) {
     return section;
   }
   for (const citation of report.citations) {
-    const block = el("div", "citation-block");
-    const head = el("div", "citation-head");
-    head.append(
-      el("code", null, citation.clause_id),
-      el("span", "citation-title", citation.title || citation.source || "policy clause"),
-    );
-    block.append(head);
-    if (citation.quote) block.append(el("blockquote", null, `“${citation.quote}”`));
-    section.append(block);
+    section.append(citationCard(citation));
   }
+  return section;
+}
+
+function buildRuleChecks(report) {
+  const section = el("section", "detail-section");
+  section.append(el("h3", null, "Rule checks"));
+  if (report.rule_checks?.length) section.append(ruleChecksList(report.rule_checks));
+  else section.append(el("p", "muted", "No rule checks were recorded for this incident."));
   return section;
 }
 
@@ -1452,12 +2857,16 @@ function buildReviewShell(report, reviews) {
     ),
   );
 
-  if (!state.auth.admin) {
+  if (!state.auth.authenticated) {
     const locked = el("div", "review-locked");
-    const copy = el("p", null, "Review decisions are restricted to the administrator. Sign in to approve, reject, or escalate this finding.");
-    const unlock = el("button", "btn btn-secondary btn-sm", "Admin sign in");
+    const copy = el(
+      "p",
+      null,
+      "Sign in to review findings in your workspace. Each account can only open and review its own incidents.",
+    );
+    const unlock = el("button", "btn btn-secondary btn-sm", "Sign in");
     unlock.type = "button";
-    unlock.addEventListener("click", () => openAdminDialog());
+    unlock.addEventListener("click", () => openAdminDialog("", "login"));
     locked.append(copy, unlock);
     shell.append(locked);
     return shell;
@@ -1471,7 +2880,12 @@ function buildReviewShell(report, reviews) {
   reviewer.placeholder = "Reviewer name";
   reviewer.autocomplete = "name";
   reviewer.setAttribute("aria-label", "Reviewer name");
-  reviewer.value = localStorage.getItem(REVIEWER_STORAGE) || "";
+  const sessionEmail = state.auth.role === "user" ? state.auth.email : "";
+  reviewer.value = sessionEmail || localStorage.getItem(REVIEWER_STORAGE) || "";
+  if (sessionEmail) {
+    reviewer.readOnly = true;
+    reviewer.title = "Reviews are recorded against your signed-in account.";
+  }
 
   const note = el("textarea");
   note.id = "review-note";
@@ -1485,8 +2899,8 @@ function buildReviewShell(report, reviews) {
     const button = el("button", className, label);
     button.type = "button";
     button.addEventListener("click", async () => {
-      const name = reviewer.value.trim() || "console reviewer";
-      localStorage.setItem(REVIEWER_STORAGE, name);
+      const name = sessionEmail || reviewer.value.trim() || "console reviewer";
+      if (!sessionEmail) localStorage.setItem(REVIEWER_STORAGE, name);
       const noteText = note.value.trim();
       for (const item of buttons) item.disabled = true;
       try {
@@ -1579,56 +2993,43 @@ function renderReportDetail(body) {
     buildDetailMeta(report),
   );
 
-  const rationale = el("section", "detail-section");
-  rationale.append(el("h3", null, "Why this severity"), el("p", null, report.rationale));
+  container.append(buildRuleChecks(report));
 
   if (report.required_actions?.length) {
     const actions = el("section", "detail-section");
     actions.append(el("h3", null, "Required actions"));
-    const list = el("ul");
+    const list = el("ul", "actions");
     for (const action of report.required_actions) list.append(el("li", null, action));
     actions.append(list);
     container.append(actions);
   }
 
-  const verification = el("section", "detail-section");
-  verification.append(el("h3", null, "Verification"));
-  const issues = report.trace?.issues || [];
-  verification.append(
-    el(
-      "p",
-      null,
-      report.grounded
-        ? "Every citation resolved to a retrieved clause and its quote was found verbatim."
-        : "This incident is not fully grounded and is flagged for human review.",
-    ),
-  );
-  if (issues.length) {
-    const list = el("ul");
-    for (const issue of issues) list.append(el("li", null, issue));
-    verification.append(list);
-  }
+  container.append(buildCitations(report));
 
-  const evidence = el("details", "detail-evidence");
-  const evidenceSummary = el("summary");
-  evidenceSummary.append(
-    el("span", null, "Evidence & verification"),
-    el(
-      "span",
-      "detail-evidence-count",
-      [
-        report.citations?.length ? plural(report.citations.length, "policy citation") : null,
-        issues.length ? plural(issues.length, "issue") : null,
-      ]
-        .filter(Boolean)
-        .join(" · ") || "Rationale and policy",
-    ),
-  );
-  evidence.append(evidenceSummary);
-  const evidenceBody = el("div", "detail-evidence-body");
-  evidenceBody.append(rationale, buildCitations(report), verification);
-  evidence.append(evidenceBody);
-  container.append(evidence);
+  const rationale = el("section", "detail-section");
+  rationale.append(el("h3", null, "Why this severity"), el("p", null, report.rationale));
+  container.append(rationale);
+
+  const issues = report.trace?.issues || [];
+  if (issues.length || !report.grounded) {
+    const verification = el("section", "detail-section verification-note");
+    verification.append(el("h3", null, "Verification notes"));
+    if (!report.grounded) {
+      verification.append(
+        el(
+          "p",
+          null,
+          "This incident is not fully grounded and is flagged for human review.",
+        ),
+      );
+    }
+    if (issues.length) {
+      const list = el("ul");
+      for (const issue of issues) list.append(el("li", null, issue));
+      verification.append(list);
+    }
+    container.append(verification);
+  }
 
   container.append(buildReviewShell(report, reviews));
   softRefresh(container);
@@ -1644,7 +3045,9 @@ async function openReport(eventId, { keepOpen = false } = {}) {
     );
   }
   try {
-    const body = await api(`/reports/${encodeURIComponent(eventId)}`);
+    const body = await api(`/reports/${encodeURIComponent(eventId)}`, {
+      skipAuthDialog: true,
+    });
     renderReportDetail(body);
   } catch (error) {
     $("detail-body").replaceChildren(
@@ -1664,12 +3067,141 @@ function policyEmpty(message, detail = "") {
   return node;
 }
 
+function renderPolicyNotice(library) {
+  const notice = $("policy-notice");
+  if (!notice) return;
+  if (!library?.notice) {
+    notice.hidden = true;
+    notice.replaceChildren();
+    return;
+  }
+  const copy = el("div", "notice-copy");
+  copy.append(
+    el("strong", null, "Synthetic demonstration corpus"),
+    el("span", null, library.notice),
+  );
+  notice.replaceChildren(svgIcon("#i-alert"), copy);
+  notice.hidden = false;
+}
+
+function clauseCard(clause, options = {}) {
+  const card = el("article", "clause-card");
+  const head = el("div", "clause-head");
+  const identity = el("div", "clause-identity");
+  identity.append(
+    el("code", "clause-id", clause.clause_id || "—"),
+    el("h4", null, clause.title || "Untitled clause"),
+  );
+  head.append(identity);
+  if (options.score !== undefined && options.score !== null) {
+    head.append(el("span", "clause-score", Number(options.score).toFixed(4)));
+  }
+  card.append(head);
+
+  const text = el("p", "clause-text");
+  appendInlineMarkup(text, clause.text || "");
+  card.append(text);
+
+  if (options.hazards?.length) {
+    const tags = el("div", "clause-tags");
+    for (const hazard of options.hazards) {
+      tags.append(el("span", "tag", HAZARDS[hazard] || String(hazard).replace(/_/g, " ")));
+    }
+    card.append(tags);
+  }
+
+  const meta = el("div", "clause-meta");
+  const docBits = [];
+  if (clause.document_title) docBits.push(clause.document_title);
+  if (clause.document_owner) docBits.push(clause.document_owner);
+  if (clause.document_revision) docBits.push(clause.document_revision);
+  if (clause.document_status) docBits.push(clause.document_status);
+  if (!docBits.length) docBits.push(sourceLabel(clause.source));
+  meta.append(el("span", "clause-source", docBits.join(" · ")));
+  if (clause.synthetic ?? options.synthetic) {
+    meta.append(el("span", "flag synthetic", "Synthetic demo corpus"));
+  }
+  if (options.bm25_score !== null && options.bm25_score !== undefined) {
+    meta.append(el("span", "score-detail", `BM25 ${Number(options.bm25_score).toFixed(2)}`));
+  }
+  if (options.vector_score !== null && options.vector_score !== undefined) {
+    meta.append(el("span", "score-detail", `vector ${Number(options.vector_score).toFixed(3)}`));
+  }
+  card.append(meta);
+  return card;
+}
+
+function renderPolicyLibrary(body) {
+  state.policy.library = body;
+  state.policy.mode = "library";
+  state.policy.query = "";
+  state.sidebar.policies = body.documents || [];
+  state.sidebar.policiesLoaded = true;
+  renderSidebarPinned();
+  renderPolicyNotice(body);
+  const container = $("policy-results");
+  const toggle = $("show-scores")?.closest(".check");
+  if (toggle) toggle.hidden = true;
+  $("policy-results-title").textContent = "Policy library";
+  $("policy-clear").hidden = true;
+  $("policy-meta").textContent = body.clause_count
+    ? `${plural(body.clause_count, "clause")} · ${plural(body.documents?.length || 0, "document")}`
+    : "";
+  container.classList.add("hide-scores");
+  container.replaceChildren();
+
+  if (!body.documents?.length) {
+    container.append(
+      policyEmpty("No policy documents indexed yet.", "Add a document to build the policy library."),
+    );
+    revealList(container, "empty:library");
+    return;
+  }
+
+  for (const document of body.documents) {
+    const section = el("section", "doc-card");
+    section.dataset.source = document.source || "";
+    const head = el("header", "doc-head");
+    const titleGroup = el("div", "doc-title");
+    titleGroup.append(el("h3", null, document.title || sourceLabel(document.source)));
+    const meta = el("p", "doc-meta");
+    const metaBits = [];
+    if (document.owner) metaBits.push(document.owner);
+    if (document.revision) metaBits.push(document.revision);
+    if (document.status) metaBits.push(document.status);
+    metaBits.push(plural(document.clause_count || document.clauses?.length || 0, "clause"));
+    meta.append(el("span", null, metaBits.join(" · ")));
+    if (document.synthetic) meta.append(el("span", "flag synthetic", "Synthetic demo corpus"));
+    titleGroup.append(meta);
+    head.append(titleGroup);
+    section.append(head);
+
+    const list = el("div", "doc-clauses");
+    for (const clause of document.clauses || []) {
+      list.append(clauseCard(clause, { hazards: clause.hazards, synthetic: clause.synthetic }));
+    }
+    section.append(list);
+    container.append(section);
+  }
+  revealList(
+    container,
+    `library:${body.documents.map((document) => document.source).join("|")}:${body.clause_count}`,
+  );
+}
+
 function renderPolicyResults(body) {
   state.policy.body = body;
+  state.policy.mode = "search";
   const container = $("policy-results");
   const chunks = body.chunks || [];
+  const toggle = $("show-scores")?.closest(".check");
+  if (toggle) toggle.hidden = false;
+  $("policy-results-title").textContent = "Search results";
+  $("policy-clear").hidden = false;
   container.classList.toggle("hide-scores", !$("show-scores").checked);
-  $("policy-meta").textContent = chunks.length ? plural(chunks.length, "clause") : "";
+  $("policy-meta").textContent = chunks.length
+    ? `${plural(chunks.length, "clause")} matching “${state.policy.query}”`
+    : "";
   container.replaceChildren();
 
   if (!chunks.length) {
@@ -1679,28 +3211,14 @@ function renderPolicyResults(body) {
   }
 
   for (const chunk of chunks) {
-    const card = el("article", "clause-card");
-    const head = el("div", "clause-head");
-    head.append(
-      el("code", null, chunk.clause_id),
-      el("span", "clause-score", Number(chunk.score || 0).toFixed(4)),
+    container.append(
+      clauseCard(chunk, {
+        score: chunk.score,
+        bm25_score: chunk.bm25_score,
+        vector_score: chunk.vector_score,
+        synthetic: chunk.synthetic,
+      }),
     );
-    card.append(head, el("h3", null, chunk.title || "Untitled clause"));
-    const clause = el("p", "clause-text");
-    appendInlineMarkup(clause, chunk.text);
-    card.append(clause);
-
-    const meta = el("div", "clause-meta");
-    meta.append(el("span", null, sourceLabel(chunk.source)));
-    if (chunk.section_path) meta.append(el("span", null, chunk.section_path));
-    if (chunk.bm25_score !== null && chunk.bm25_score !== undefined) {
-      meta.append(el("span", "score-detail", `BM25 ${Number(chunk.bm25_score).toFixed(2)}`));
-    }
-    if (chunk.vector_score !== null && chunk.vector_score !== undefined) {
-      meta.append(el("span", "score-detail", `vector ${Number(chunk.vector_score).toFixed(3)}`));
-    }
-    card.append(meta);
-    container.append(card);
   }
   revealList(
     container,
@@ -1708,16 +3226,42 @@ function renderPolicyResults(body) {
   );
 }
 
+async function loadPolicyLibrary() {
+  const token = ++state.policy.token;
+  state.policy.mode = "library";
+  state.policy.query = "";
+  const input = $("policy-query");
+  if (input) input.value = "";
+  $("policy-results-title").textContent = "Policy library";
+  $("policy-clear").hidden = true;
+  $("policy-meta").textContent = "Loading…";
+  try {
+    const body = await api("/policies");
+    if (token !== state.policy.token) return;
+    state.policy.loaded = true;
+    renderPolicyLibrary(body);
+  } catch (error) {
+    if (token !== state.policy.token) return;
+    $("policy-meta").textContent = "";
+    $("policy-results").replaceChildren(
+      policyEmpty(error.message || "Could not load the policy library.", "Check the API and try again."),
+    );
+  }
+}
+
 async function runPolicySearch(query) {
   const trimmed = query.trim();
   if (!trimmed) {
-    $("policy-results").replaceChildren(policyEmpty("Enter a policy topic to search."));
+    await loadPolicyLibrary();
     return;
   }
 
   state.policy.query = trimmed;
   state.policy.loaded = true;
+  state.policy.mode = "search";
   const token = ++state.policy.token;
+  $("policy-results-title").textContent = "Search results";
+  $("policy-clear").hidden = false;
   $("policy-meta").textContent = "Searching…";
   $("policy-results").replaceChildren(policyEmpty("Searching the policy corpus…"));
 
@@ -1734,11 +3278,9 @@ async function runPolicySearch(query) {
   }
 }
 
-function ensurePolicySearch() {
+function ensurePolicyLibrary() {
   if (state.policy.loaded) return;
-  const input = $("policy-query");
-  input.value = "head protection";
-  runPolicySearch(input.value);
+  loadPolicyLibrary();
 }
 
 function setHint(node, message, kind = "") {
@@ -1777,7 +3319,12 @@ async function ingestPolicies(event) {
     closeDialog($("ingest-dialog"));
     setHint(result, "Markdown, plain text, or PDF. New clauses become citable immediately.");
     await loadHealth();
-    if (state.policy.query) await runPolicySearch(state.policy.query);
+    const activeQuery = state.policy.mode === "search" ? state.policy.query : "";
+    await loadPolicyLibrary();
+    if (activeQuery) {
+      $("policy-query").value = activeQuery;
+      await runPolicySearch(activeQuery);
+    }
   } catch (error) {
     setHint(result, error.message || "Ingestion failed.", "error");
   } finally {
@@ -1829,8 +3376,15 @@ function exportLog(format) {
 /* Theme                                                                      */
 /* -------------------------------------------------------------------------- */
 
+const THEME_PALETTES = ["graphite", "midnight", "pine", "espresso", "black"];
+
 function currentTheme() {
-  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+function currentPalette() {
+  const palette = document.documentElement.dataset.palette;
+  return THEME_PALETTES.includes(palette) ? palette : "graphite";
 }
 
 function syncThemeButton() {
@@ -1843,6 +3397,18 @@ function syncThemeButton() {
   button.title = dark ? "Switch to light mode" : "Switch to dark mode";
 }
 
+function syncThemeSettings() {
+  const palette = currentPalette();
+  for (const option of $$(".theme-option[data-palette-option]")) {
+    const input = option.querySelector('input[name="theme-palette"]');
+    const selected = option.dataset.paletteOption === palette;
+    option.classList.toggle("is-selected", selected);
+    if (input) input.checked = selected;
+  }
+  const light = $("settings-light-theme");
+  if (light) light.checked = currentTheme() === "light";
+}
+
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
   try {
@@ -1851,10 +3417,45 @@ function setTheme(theme) {
     /* Theme persistence is optional. */
   }
   syncThemeButton();
+  syncThemeSettings();
+}
+
+function setPalette(palette) {
+  const next = THEME_PALETTES.includes(palette) ? palette : "graphite";
+  document.documentElement.dataset.palette = next;
+  try {
+    localStorage.setItem("vigil-theme-palette", next);
+  } catch {
+    /* Theme persistence is optional. */
+  }
+  if (currentTheme() !== "dark") {
+    setTheme("dark");
+  } else {
+    syncThemeSettings();
+  }
 }
 
 function toggleTheme() {
   setTheme(currentTheme() === "dark" ? "light" : "dark");
+}
+
+function wireTheme() {
+  $("theme-toggle")?.addEventListener("click", toggleTheme);
+  $("settings-toggle")?.addEventListener("click", () => {
+    syncThemeSettings();
+    openDialog($("settings-dialog"));
+  });
+  for (const input of $$('input[name="theme-palette"]')) {
+    input.addEventListener("change", () => setPalette(input.value));
+    input.addEventListener("click", () => {
+      if (currentTheme() === "light") setPalette(input.value);
+    });
+  }
+  $("settings-light-theme")?.addEventListener("change", (event) => {
+    setTheme(event.target.checked ? "light" : "dark");
+  });
+  syncThemeButton();
+  syncThemeSettings();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1914,6 +3515,33 @@ function wireNavigation() {
   menu?.addEventListener("click", () => setSidebar(!document.body.classList.contains("sidebar-open")));
   close?.addEventListener("click", () => setSidebar(false));
   backdrop?.addEventListener("click", () => setSidebar(false));
+  $("sidebar-collapse")?.addEventListener("click", () => setSidebarCollapsed(true));
+  $("sidebar-expand")?.addEventListener("click", () => setSidebarCollapsed(false));
+  $("new-image")?.addEventListener("click", startNewImageSpace);
+  $("sidebar-search")?.addEventListener("click", () => {
+    setSidebar(false);
+    navigate("policies");
+    setTimeout(() => {
+      const input = $("policy-query");
+      input?.focus();
+      input?.select();
+    }, 80);
+  });
+  if (window.innerWidth <= 900) {
+    try {
+      if (localStorage.getItem("vigil-sidebar-collapsed") === "1") {
+        document.body.classList.remove("sidebar-collapsed");
+      }
+    } catch {
+      /* Ignore storage failures. */
+    }
+  } else {
+    try {
+      if (localStorage.getItem("vigil-sidebar-collapsed") === "1") setSidebarCollapsed(true);
+    } catch {
+      /* Ignore storage failures. */
+    }
+  }
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && document.body.classList.contains("sidebar-open")) {
       setSidebar(false);
@@ -1928,6 +3556,7 @@ function wireNavigation() {
 
 function wireAnalyze() {
   const input = $("file");
+  const cameraInput = $("camera-file");
   const drop = $("drop");
   const upload = $("upload");
   const replace = $("replace");
@@ -1935,25 +3564,34 @@ function wireAnalyze() {
   const preview = $("preview");
   const previewWrap = $("preview-wrap");
 
-  // The two photo controls are <label for="file"> elements so the browser
-  // opens the picker itself. Only keyboard activation and the dropzone
-  // background need help.
-  const openPicker = () => input.click();
-  for (const control of [upload, replace]) {
+  // Photo controls are <label for=...> elements so the browser opens the
+  // picker itself. Only keyboard activation and the dropzone background need
+  // help.
+  for (const [control, picker] of [
+    [upload, input],
+    [replace, input],
+    [$("camera"), cameraInput],
+    [$("camera-replace"), cameraInput],
+  ]) {
+    if (!control) continue;
     control.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
-      openPicker();
+      picker.click();
     });
   }
   drop.addEventListener("click", (event) => {
     if (event.target.closest("button, label, a, input")) return;
-    openPicker();
+    input.click();
   });
 
   input.addEventListener("change", () => {
     addFiles(input.files || []);
     input.value = "";
+  });
+  cameraInput.addEventListener("change", () => {
+    addFiles(cameraInput.files || []);
+    cameraInput.value = "";
   });
 
   function wireDropTarget(element) {
@@ -1985,7 +3623,55 @@ function wireAnalyze() {
   document.addEventListener("dragover", (event) => event.preventDefault());
   document.addEventListener("drop", (event) => event.preventDefault());
 
+  // The home canvas has no visible dropzone, so accept photos dropped anywhere
+  // on the analyze view in addition to the workspace dropzone/preview targets.
+  const analyzeView = $("view-analyze");
+  let dragDepth = 0;
+  const hasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes("Files");
+  window.addEventListener("dragenter", (event) => {
+    if (state.view !== "analyze" || !hasFiles(event)) return;
+    dragDepth += 1;
+    analyzeView?.classList.add("is-drag-over");
+  });
+  window.addEventListener("dragleave", (event) => {
+    if (state.view !== "analyze" || !hasFiles(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) analyzeView?.classList.remove("is-drag-over");
+  });
+  window.addEventListener("drop", (event) => {
+    dragDepth = 0;
+    analyzeView?.classList.remove("is-drag-over");
+    if (state.view !== "analyze") return;
+    const files = [...(event.dataTransfer?.files || [])];
+    if (!files.length) return;
+    event.preventDefault();
+    addFiles(files);
+  });
+
+  document.addEventListener("paste", (event) => {
+    if (state.view !== "analyze") return;
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable='true']")) {
+      return;
+    }
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const pasted = [...(clipboard.files || [])];
+    if (!pasted.length) {
+      for (const item of clipboard.items || []) {
+        if (item.kind !== "file" || !String(item.type).startsWith("image/")) continue;
+        const file = item.getAsFile();
+        if (file) pasted.push(file);
+      }
+    }
+    if (!pasted.length) return;
+    event.preventDefault();
+    addFiles(pasted);
+  });
+
   sample.addEventListener("click", loadSample);
+  $("dropzone-pick")?.addEventListener("click", () => input.click());
+  $("add-frames")?.addEventListener("click", () => input.click());
   $("clear-session").addEventListener("click", clearSession);
   $("scope-toggle").addEventListener("click", () => {
     state.session.showAll = !state.session.showAll;
@@ -2045,6 +3731,7 @@ function wirePolicies() {
   $("show-scores").addEventListener("change", (event) => {
     $("policy-results").classList.toggle("hide-scores", !event.target.checked);
   });
+  $("policy-clear")?.addEventListener("click", loadPolicyLibrary);
   $("ingest-form").addEventListener("submit", ingestPolicies);
 }
 
@@ -2054,6 +3741,9 @@ function wireDialogs() {
   }
   for (const button of $$("[data-open-dialog]")) {
     button.addEventListener("click", () => openDialog($(button.dataset.openDialog)));
+  }
+  for (const button of $$("[data-add-policies]")) {
+    button.addEventListener("click", openAddPolicies);
   }
   for (const dialog of $$("dialog")) {
     dialog.addEventListener("click", (event) => {
@@ -2073,23 +3763,51 @@ function wireDialogs() {
 function initAuth() {
   $("api-access")?.addEventListener("click", () => openAdminDialog());
   $("admin-form")?.addEventListener("submit", signIn);
+  $("account-form")?.addEventListener("submit", signInAccount);
+  $("register-form")?.addEventListener("submit", registerAccount);
   $("admin-signout")?.addEventListener("click", signOut);
   $("admin-password")?.addEventListener("input", () => setAdminStatus(""));
+  $("account-password")?.addEventListener("input", () => setFormStatus("account-status", ""));
+  $("account-email")?.addEventListener("input", () => setFormStatus("account-status", ""));
+  $("register-password")?.addEventListener("input", () => setFormStatus("register-status", ""));
+  $("register-email")?.addEventListener("input", () => setFormStatus("register-status", ""));
+  for (const tab of $$("[data-auth-tab]")) {
+    tab.addEventListener("click", () => {
+      const next = tab.dataset.authTab;
+      if (!AUTH_TABS.includes(next)) return;
+      state.auth.tab = next;
+      setAuthMessage("");
+      renderAdminDialog();
+      const target =
+        next === "register"
+          ? $("register-email")
+          : next === "admin" && state.auth.method === "password"
+            ? $("admin-password")
+            : next === "login"
+              ? $("account-email")
+              : null;
+      target?.focus();
+    });
+  }
 }
 
-function init() {
+async function init() {
+  wireTheme();
   initAuth();
+  initAuthSync();
   wireNavigation();
   wireAnalyze();
   wireReports();
   wirePolicies();
   wireDialogs();
-  $("theme-toggle")?.addEventListener("click", toggleTheme);
-  syncThemeButton();
+  initChat();
 
-  loadAuth();
+  await loadAuth();
   loadHealth();
   loadStats();
+  loadSidebarPolicies();
+  loadSidebarRecents();
+  syncAnalyzeLayout();
   showView(readView());
 
   if (new URLSearchParams(window.location.search).has("sample")) {

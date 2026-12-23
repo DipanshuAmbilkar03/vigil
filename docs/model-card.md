@@ -11,15 +11,20 @@
 | Trained | December 2026, Kaggle notebook `training/kaggle_ppe_finetune.ipynb` |
 | Code license | MIT (repository); weights inherit the dataset's CC BY 4.0 attribution |
 
-Vigil only consumes three classes: `Hardhat → helmet`, `Safety Vest → vest`,
-`Person → person`. The dataset's `NO-Hardhat` and `NO-Safety Vest` classes are
-ignored at inference; missing PPE is decided by the relational rule in
-`src/vigil/vision/events.py` (does a helmet box overlap *this person's* head?).
+Vigil consumes all ten classes through `models/label_map.json`:
+`Hardhat → helmet`, `Mask → mask`, `Safety Vest → vest`, `Person → person`,
+`Safety Cone → cone`, `machinery → machinery`, `vehicle → vehicle`, and the
+explicit negatives `NO-Hardhat → no_helmet`, `NO-Mask → no_mask`,
+`NO-Safety Vest → no_vest`. Missing PPE is decided by the relational rules in
+`src/vigil/vision/events.py` (does a helmet box overlap *this person's* head?
+plus explicit negative detections), and the cone/vehicle/machinery classes feed
+the zone and proximity rules.
 
 ## Intended use
 
-- Assist a human reviewer by flagging workers who appear to lack a helmet or
-  hi-vis vest in a construction-site image.
+- Assist a human reviewer by flagging workers who appear to lack a helmet,
+  hi-vis vest or face covering, who enter a restricted zone, or who are close to
+  moving plant in a construction-site image.
 - Research/demo use in a portfolio project, with a human in the loop for every
   report.
 - Images from fixed cameras with workers at a moderate distance, similar to the
@@ -95,6 +100,12 @@ The number that matters for the product is **helmet AP50 (0.903)** and
 
 - Frames are processed in memory; the API does not persist images. Only the
   structured event and the report are stored.
+- Policy chat sends the question, recent turns, a compact structured description
+  of the photo analysis (filename, finding summaries, clause IDs, actions), and
+  a bounded, metadata-free JPEG thumbnail of the active photo when a model is
+  configured so it can answer visual questions. Provider credentials never
+  leave the server; the thumbnail is never returned in a chat response or stored
+  by chat. The default offline responder makes no external request.
 - The system does not identify individuals and should not be used to rank or
   discipline workers.
 - False positives have a cost (unnecessary stops); false negatives have a

@@ -45,7 +45,7 @@ retrieved clause **and** its quote appears verbatim in that clause.
 
 ## System design
 
-Vigil is a stateless FastAPI service around three domain services: perception,
+Vigil is a FastAPI service around three domain services: perception,
 grounded reasoning, and deterministic policy enforcement. The local and
 production profiles differ only in their adapters.
 
@@ -151,10 +151,12 @@ uv run vigil ingest data/policies --replace
 Production storage:
 
 ```bash
+export VIGIL_POSTGRES_PASSWORD="$(openssl rand -hex 24)"   # also add to .env for Compose
 docker compose up -d db
 export VIGIL_VECTOR_BACKEND=pgvector
-export VIGIL_DATABASE_URL=postgresql+psycopg://vigil:vigil@localhost:5433/vigil
-# note: the pgvector store uses the plain DSN internally
+export VIGIL_DATABASE_URL="postgresql+psycopg://vigil:${VIGIL_POSTGRES_PASSWORD}@localhost:5433/vigil"
+# Compose's bundled Postgres is private and has TLS off; use verify-full for external DBs.
+export VIGIL_DATABASE_SSL_MODE=disable
 uv run vigil ingest data/policies --replace
 ```
 
@@ -170,11 +172,25 @@ uv run vigil serve
 ```
 
 Open **<http://localhost:8000/app/>**. The console is a static page served by
-FastAPI itself — no second process and no JS build. It uses a vendored copy of
-[Tabler](https://github.com/tabler/tabler) (MIT) for its base components, so the
-page works offline. The workspace is a persistent sidebar and three views: a
-frame check, the incident log, and the policy library. A light/dark theme is
-available from the sidebar.
+FastAPI itself — no second process and no JS build. Typography uses locally
+vendored **Inter** and **Newsreader** (both SIL OFL), so the page works offline
+with no CDN. The workspace is a Graphite dark canvas with a darker quiet
+sidebar — wordmark, search, **New image**, view navigation, policies and recent
+checks and a profile row — and a rounded composer. Before a photo is loaded,
+the canvas shows a centered headline, three photo actions (upload, site camera,
+sample frame), and a rounded pill-shaped chat composer; a frame opens a flat
+two-column workspace with the photo and findings on the left and the grounded
+chat on the right. The sidebar collapses on desktop, becomes a drawer on
+mobile, and holds **Settings** and the optional light-theme toggle. Settings
+exposes five dark palettes — Graphite (default), Midnight Navy, Deep Pine, Warm
+Espresso, and the original Black — plus Light mode; both choices persist in the
+browser. **New image** clears the active check and chat into a
+fresh home canvas. **Add policies** lives in the account dialog and the Policy
+library header; it opens the ingest dialog for signed-in administrators and
+asks other users to sign in when authentication is configured. The same dialog
+offers **Sign in** and **Create account** tabs for normal email/password
+accounts; each account has a private workspace for its own photos, findings,
+reviews, and chat.
 
 No image handy? Click **Use sample**, or open
 **<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
@@ -182,48 +198,137 @@ No image handy? Click **Use sample**, or open
 - **Frame check.** Drop one or more photos, watch the queue, and inspect
   detections overlaid on the image. A session summary states what needs
   attention first; each finding shows severity, a plain-language observation,
-  and whether the grounding check passed. Required actions and the verbatim
-  policy quote sit behind one **Evidence & next steps** expander. Sessions
-  export to Markdown. The photo stays pinned beside the findings on desktop.
+  and whether the grounding check passed. Required actions, rule checks
+  (citation resolution, verbatim quote, clause applicability, severity floor,
+  human review), and readable policy cards — full clause text, document
+  metadata, verbatim quote, verification badges — sit behind one **Evidence &
+  next steps** expander. Sessions export to Markdown. The photo stays pinned
+  beside the findings on desktop.
+- **Policy chat.** A grounded chat column answers both photo questions ("What
+  is happening in this photo?" / "What should I do first?") and rules and
+  regulations questions. On the home canvas it answers from the indexed policy
+  library under the centered headline; once a photo is loaded it sits beside the
+  active photo and uses the photo plus that frame's findings as context. Replies
+  render as chat text with verified citation cards (quoted clause, full text,
+  document metadata, **Verified**, **Verbatim quote**, **Applicable clause**),
+  starter questions before the first turn, and clickable follow-ups after each
+  answer. Ask about a specific finding ("What about the face covering?"), the
+  picture itself, or the policy in general ("When is human review required?").
+  Photo-only answers may carry no citations; policy answers never invent a rule,
+  and if no indexed clause matches, the assistant says so.
 - **Incidents.** Search and filter the persisted audit trail by severity,
   hazard, or review state; open a report for the full evidence. Review is a
   single level: **Approve** or **Reject** closes the finding, **Escalate** keeps
   it in the queue for a higher-level reviewer, and only findings flagged
   **Needs review** wait in that queue. The log exports to JSON or Markdown.
-- **Policy library.** Search the hybrid retrieval layer directly, inspect the
-  BM25/vector scores, and ingest new `.md`, `.txt`, or `.pdf` policies. New
-  clauses become citable immediately.
+- **Policy library.** Opens on the whole policy library grouped by source
+  document, showing each clause's full text, owner/revision/status metadata,
+  hazard tags, and a notice that the bundled corpus is synthetic. Search the
+  hybrid retrieval layer directly, toggle the BM25/vector scores, and use
+  **Add policies** to ingest new `.md`, `.txt`, or `.pdf` policies. New clauses
+  become citable immediately.
 
-![Vigil console: a site frame with PPE detections overlaid, next to three cited incident findings with severity and verification state](docs/demo.png)
+![Vigil console: a site frame with PPE detections overlaid beside the grounded policy chat, which answers rules questions from the photo's findings with verified clause citation cards](docs/demo.png)
 
 That is the whole loop in one console: pixels → boxes → relational rules →
-retrieval → severity floor → verified citations → human review.
+retrieval → severity floor → verified citations → policy chat → human review.
 
 Runtime details stay out of the safety workflow; the console shows only the
 policy count and the incident state a reviewer needs. The default remains the
 offline deterministic responder — no external model request is made. Set
-`VIGIL_LLM_BACKEND` plus the relevant API key to move reasoning to OpenAI or
-Anthropic. An authenticated `/health` still reports the active backends for
-operators.
+`VIGIL_LLM_BACKEND` plus the relevant API key to move reasoning to OpenAI,
+Anthropic, or any OpenAI-compatible endpoint (for example Meta Muse with
+`VIGIL_OPENAI_BASE_URL=https://api.meta.ai/v1` and a Muse model). An
+authenticated `/health` still reports the active backends for operators.
+
+**Policy chat stays server-side.** The browser sends the question, the last few
+turns, and a compact snapshot of the current photo analysis (filename, detection
+summary, finding labels/severities/actions and cited clause IDs) to the
+same-origin `POST /chat` endpoint. When a photo is loaded, it also sends a
+bounded, metadata-free JPEG thumbnail of that active frame so a configured
+vision model can answer photo questions; the default local responder ignores
+the thumbnail and uses only the structured snapshot. Provider API keys are read
+from the server environment and are never embedded in HTML/JS, sent to the
+browser, or returned in a response. `ChatService` answers policy questions from
+the indexed clauses through the same hybrid retriever; a model reply is accepted
+only when every cited clause ID exists in the retrieved candidates and its text
+passes verification. Unknown clauses, unverifiable quotes, or provider failures
+fall back to the deterministic local responder with a notice. `POST /chat` is
+rate-limited per client, and `VIGIL_CHAT_VISITOR_MODEL=false` reserves
+provider-backed chat for signed-in accounts while visitors keep the local
+verified responder. Chat is ephemeral: history lives only in the browser tab,
+is cleared on sign-out/account switch, and is never stored in the database.
 
 ### Where data lives
 
 | Data | Default local path | Production option |
 |---|---|---|
-| Events, reports, reviews | `vigil.db` (SQLite) | `VIGIL_DATABASE_URL=postgresql+psycopg://…` |
+| Events, reports, reviews, users, sessions | `vigil.db` (SQLite) | `VIGIL_DATABASE_URL=postgresql+psycopg://…` |
 | Policy vectors + chunk text | `data/vector_store.json` | Postgres `chunks` table with pgvector |
 | Source policy documents | `data/policies/` | Served from the image or a mounted volume |
 | Uploaded photos | Processed in memory, not stored | Same; only the filename is kept in the report |
+| Chat history | Browser tab only, never persisted | Same; the active-frame thumbnail is sent to the model and not stored |
 
-The SQLite database has three tables: `events` (the structured observation),
-`reports` (typed query columns plus the exact Pydantic JSON document), and
-`reviews` (an append-only human decision history). `/stats` reads aggregate
+The relational database has six tables: `events` (the structured observation),
+`reports` (typed query columns plus the exact Pydantic JSON document),
+`reviews` (an append-only human decision history), `users` (normal
+email/password accounts with salted scrypt password hashes), `admin_sessions`
+(server-side administrator sessions), and `user_sessions` (server-side normal
+account sessions). `events.owner_id` references `users.id` for normal-user
+uploads; `NULL` marks the deployment/admin workspace, including legacy rows.
+Normal users only list, read, review, and aggregate their own records; foreign
+or missing report IDs return `404`, and reviews are attributed to the account
+email. Administrators see every owner's records. `/stats` reads aggregate
 counts from those tables; `/reports` and `/reports/{id}` read the audit trail.
 The policy index is rebuilt by `vigil ingest`, or on container boot when the
 store is empty. For a signed-in administrator, `GET /health` also returns
 `database_location`, `vector_location`, and `policies_location` for operators
 who need to inspect the running service; anonymous callers only see status,
 version, capability flags, and the chunk count.
+
+Security boundaries in the storage layer:
+
+- **Sessions are server-side and revocable.** Administrators and normal users
+  hold a random opaque token in an `HttpOnly`, `SameSite=Lax` cookie (also
+  `Secure` in production); only its SHA-256 hash is stored, in
+  `admin_sessions` or `user_sessions`, with an absolute expiry, idle timestamp,
+  and revocation marker. Logout revokes the row, switching accounts revokes the
+  previous cookie's session, sessions idle out after 60 minutes by default, and
+  admin sessions also carry a credential fingerprint so rotating
+  `VIGIL_ADMIN_PASSWORD` or `VIGIL_SESSION_SECRET` invalidates them. The legacy
+  stateless signed-cookie format is no longer accepted.
+- **Normal accounts are isolated.** Self-registration stores only a salted
+  scrypt password hash (close it with `VIGIL_ALLOW_REGISTRATION=false`). Each
+  normal user's uploads, reports, reviews, and statistics are scoped by
+  `events.owner_id`; deterministic event IDs are namespaced per owner so the
+  same filename cannot collide or overwrite another account's row. Missing,
+  anonymous, and foreign IDs return `401`/`404` without revealing existence;
+  administrator routes (`/ingest`, `/analyze`, `/analyze/events`, `/auth/me`)
+  reject normal-user sessions. A credential-free local `dev` workspace stays
+  open only while there are zero normal users; creating the first account
+  closes anonymous access, and `VIGIL_ENV=prod` never opens a shared workspace.
+- **Photos and chat stay private.** Uploaded photos are decoded, oriented,
+  stripped of metadata, and processed in memory; they are never written to disk
+  or the database, and only filename/report metadata is kept. Chat history is
+  ephemeral in the browser, `POST /chat` stores nothing, and the binary is
+  cleared from client state on auth transitions. The policy library and search
+  index are shared deployment data, not user records.
+- **SQLite files are private.** Database files are created/opened as `0600`;
+  every connection enables `foreign_keys`, `busy_timeout`, and
+  `secure_delete`. Deleting an event cascades its reports and reviews.
+- **Vector files are private and atomically replaced.** The memory store writes
+  a `0600` temporary file and replaces `data/vector_store.json` atomically;
+  existing files are tightened to `0600` on load.
+- **PostgreSQL TLS is explicit.** Effective PostgreSQL DSNs carry
+  `sslmode`/`sslrootcert` from `VIGIL_DATABASE_SSL_MODE` /
+  `VIGIL_DATABASE_SSL_ROOT_CERT`; `VIGIL_ENV=prod` refuses to start with
+  PostgreSQL until a TLS mode is chosen. Compose requires a generated
+  `VIGIL_POSTGRES_PASSWORD` instead of a default credential.
+- **Public vs authenticated access.** When auth is configured, stored incident
+  reads and statistics require a signed-in account (own records) or an
+  administrator (deployment-wide); the public policy library, search,
+  non-persisting photo previews, and local verified chat stay available to
+  visitors.
 
 Inspect the local database directly:
 
@@ -236,13 +341,21 @@ sqlite3 vigil.db 'select event_id, hazard, captured_at from reports order by cap
 A 60-second recording plan, with the exact numbers to quote, is in
 [`docs/demo-script.md`](docs/demo-script.md).
 
-If the server sets `VIGIL_ADMIN_PASSWORD`, open **Admin sign in** in the sidebar
-and enter the password. The server returns a signed HttpOnly session cookie, so
-the password is never stored in page scripts or `localStorage`. Visitors can
-browse incidents, search policies, upload photos, and see results; signing in
-unlocks saving analyses, adding policy documents, and recording review
-decisions. The local console needs no credential. `VIGIL_API_KEY` remains
-available as an optional bearer token for automation and CI.
+Open the account dialog from the sidebar profile to **Create account** or
+**Sign in** with an email and password. If the server sets
+`VIGIL_ADMIN_PASSWORD`, the **Admin** tab signs in an administrator with the
+password. The server stores only hashed random session tokens and returns them
+in an `HttpOnly` cookie, so passwords and tokens never live in page scripts or
+`localStorage`. Normal accounts see only their own saved analyses, reviews, and
+statistics; shared policy browsing/search and non-persisting previews remain
+available to visitors. Administrators see the deployment-wide incident log,
+ingest policies, review any report, and see backend detail in `/health`
+(and, when `VIGIL_CHAT_VISITOR_MODEL=false`, signed-in accounts keep
+provider-backed chat while visitors get the verified local responder). A local
+`dev` workspace with no admin credential stays open only until the first
+normal account registers; `VIGIL_ENV=prod` always requires an account or admin
+credential. `VIGIL_API_KEY` remains available as an optional bearer token for
+automation and CI.
 
 > Legacy `/demo` URLs redirect (308) to `/app`, preserving the query string.
 
@@ -298,24 +411,40 @@ training/       Kaggle notebook: YOLO11s PPE fine-tune -> weights + label map
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /ingest` | Upload policy documents (`.md`, `.txt`, `.pdf`) |
+| `POST /auth/register` | Create a normal email/password account and sign it in; close with `VIGIL_ALLOW_REGISTRATION=false` |
+| `POST /auth/login` | Sign in an administrator (`password`) or normal account (`email` + `password`); sets the HttpOnly session cookie |
+| `POST /auth/logout` | Revoke the current cookie's session and clear it |
+| `GET /auth/status` | Auth requirement, sign-in method, and the signed-in principal's role/email |
+| `POST /ingest` | Upload policy documents (`.md`, `.txt`, `.pdf`); administrator only |
 | `GET /search?q=` | Inspect retrieval directly |
-| `POST /analyze` | Analyse a recorded frame observation (no GPU needed) |
-| `POST /analyze/image` | Public detector preview; saves only for an administrator |
-| `GET /reports` | List reports, filter with `?needs_review=true` |
-| `POST /reports/{id}/review` | Record `approved`, `rejected`, or `escalated`; escalate keeps the queue open |
-| `GET /stats` | Grounding rate, severity mix, review backlog |
+| `GET /policies` | Read the full policy library grouped by document with clause metadata |
+| `POST /analyze` | Analyse a recorded frame observation (administrator only) |
+| `POST /analyze/events` | Analyse pre-built events from an edge worker (administrator only) |
+| `POST /analyze/image` | Public detector preview; saves owner-scoped records for any signed-in normal account or administrator |
+| `POST /chat` | Grounded photo/policy chat over the indexed clauses; ephemeral, server-side model proxy, rate-limited |
+| `GET /reports` | List reports, filter with `?needs_review=true`; own records for a normal user, all for an administrator |
+| `GET /reports/{id}` | Report detail and review history; own records for a normal user, all for an administrator; foreign/missing IDs return `404` |
+| `POST /reports/{id}/review` | Record `approved`, `rejected`, or `escalated`; own reports for normal users (reviewer forced to account email), any for an administrator |
+| `GET /stats` | Grounding rate, severity mix, review backlog; own totals for a normal user, deployment-wide for an administrator |
 | `GET /health` | Public status and capability flags; backend detail for an administrator |
 | `GET /ready` | 503 unless the database and vector store answer |
 
-Admin endpoints (`/ingest`, `/analyze`, `/analyze/events`, and
-`/reports/{id}/review`) require a signed-in session cookie or
-`Authorization: Bearer <key>` when `VIGIL_ADMIN_PASSWORD` or `VIGIL_API_KEY` is
-set. `POST /analyze/image` stays public so visitors can try the detector, but
-anonymous results are previews and are never written to the incident log. Reads
-stay open so health probes and dashboards work without a secret. In production,
-`/docs`, `/openapi.json`, and wildcard CORS are disabled, and
-`/analyze/image` is rate-limited per client.
+Admin endpoints (`/ingest`, `/analyze`, `/analyze/events`, `/auth/me`) require
+an administrator session cookie or `Authorization: Bearer <key>` when
+`VIGIL_ADMIN_PASSWORD` or `VIGIL_API_KEY` is set; normal-user sessions receive
+`403`. Normal accounts use their own server-side session cookie and can only
+read or review their own stored records. Stored-data endpoints return `401`
+anonymously whenever auth is configured, production requires auth, or any
+normal account exists. `POST /analyze/image` stays public so visitors can try
+the detector, but anonymous results are previews and are never written to the
+incident log. Policy reads (`/policies`, `/search`), `/chat`, `/health`, and
+`/ready` stay public. `POST /chat` never accepts credentials from the browser
+and is rate-limited per client; it answers from the indexed clauses and keeps
+provider keys strictly on the server. With `VIGIL_CHAT_VISITOR_MODEL=false`,
+anonymous visitors get the verified local responder and only signed-in accounts
+(normal or administrator) can reach the configured model. In production,
+`/docs`, `/openapi.json`, and wildcard CORS are disabled, and `/analyze/image`
+is rate-limited per client.
 
 ---
 
@@ -323,11 +452,14 @@ stay open so health probes and dashboards work without a secret. In production,
 
 The fine-tuned checkpoint is **YOLO11s**, trained for 60 epochs at 640 px on the
 [Roboflow Construction Site Safety](https://universe.roboflow.com/roboflow-universe-projects/construction-site-safety)
-dataset (2,801 images, 10 classes, CC BY 4.0). Three classes map into Vigil's
-canonical set — `Hardhat → helmet`, `Safety Vest → vest`, `Person → person` —
-and `NO-Hardhat` / `NO-Safety Vest` are ignored at inference. The relational rule
-in `vision/events.py` decides whether a *specific person* is missing PPE, so the
-detector never has to make that judgement itself.
+dataset (2,801 images, 10 classes, CC BY 4.0). All ten classes map into Vigil's
+canonical set — `Hardhat → helmet`, `Mask → mask`, `Safety Vest → vest`,
+`Person → person`, `Safety Cone → cone`, `machinery → machinery`,
+`vehicle → vehicle`, and the explicit negatives `NO-Hardhat → no_helmet`,
+`NO-Mask → no_mask`, `NO-Safety Vest → no_vest`. The relational rules in
+`vision/events.py` decide whether a *specific person* is missing PPE from box
+geometry and explicit negative evidence, so the detector never has to make that
+judgement itself.
 
 | model | mAP50 | mAP50-95 | helmet AP50 | person AP50 | vest AP50 |
 |---|---:|---:|---:|---:|---:|
@@ -353,8 +485,10 @@ uv run vigil detect data/samples/site-two-workers.jpg
 ```
 
 That sample is a held-out frame from the same dataset (CC BY 4.0): two workers,
-one on a ladder without a helmet. Expected output is three grounded reports —
-one high-severity helmet violation and two medium-severity vest violations.
+one wearing a helmet and one without head protection, with vest and face-covering
+negative detections. Expected output is four grounded reports — one high-severity
+helmet violation, one medium-severity face-covering violation, and two
+medium-severity vest violations.
 
 ---
 
@@ -368,15 +502,15 @@ decision quality:
 uv run python evals/run_evals.py
 ```
 
-Results on the bundled corpus (21 queries, 4 labelled events, offline hash
+Results on the bundled corpus (23 queries, 4 labelled events, offline hash
 embedder — deliberately not flattering numbers):
 
 **Retrieval**
 
 | arm | recall@1 | recall@3 | recall@5 | MRR |
 |---|---:|---:|---:|---:|
-| no reranker | 0.81 | 1.00 | 1.00 | 0.90 |
-| lexical reranker | **0.86** | 1.00 | 1.00 | **0.93** |
+| no reranker | 0.83 | 1.00 | 1.00 | 0.91 |
+| lexical reranker | **0.87** | 1.00 | 1.00 | **0.94** |
 
 **Decisions**
 
@@ -395,7 +529,7 @@ precision at the top of the list — which is exactly what a model attends to.
 ## Two failures worth reading about
 
 **1. The severity matrix outranked every specific clause.** `HCS-5.2` mentions
-*every* hazard on site, so it won on body similarity for all four hazard types
+*every* hazard on site, so it won on body similarity for all five hazard types
 — and the model dutifully cited the matrix instead of `HCS-2.2`. Fix: weight
 clause-*title* coverage at 0.40 in the reranker, because titles are the curated
 signal in regulatory text. Regression test:
@@ -445,6 +579,10 @@ and publishes to GHCR through
 
 - [`docs/deployment.md`](docs/deployment.md) — environment matrix, Compose,
   managed platforms, security checklist, troubleshooting.
+- [`docs/specs/production-readiness.md`](docs/specs/production-readiness.md) —
+  requirement IDs and acceptance tests for the production v1 slice.
+- [`docs/product-strategy.md`](docs/product-strategy.md) — users, flaws,
+  business model, and scaling roadmap.
 - [`docs/model-card.md`](docs/model-card.md) — intended use, metrics, failure
   modes, privacy.
 - [`docs/resume-bullets.md`](docs/resume-bullets.md) — resume wording and the
@@ -454,8 +592,8 @@ and publishes to GHCR through
 
 ## Scope
 
-**In:** single-frame image analysis, policy grounding, severity assessment,
-audit trail, human review.
+**In:** single-frame image analysis, policy grounding, grounded policy chat,
+severity assessment, audit trail, human review.
 
 **Out:** live or recorded video tracking, live multi-camera ingest, identity
 recognition (deliberately excluded on privacy grounds), model training from

@@ -18,6 +18,11 @@ def test_plant_segregation_query_finds_the_segregation_clause(
     assert "HCS-4.1" in top
 
 
+def test_mask_query_finds_the_face_covering_clause(retriever: HybridRetriever) -> None:
+    hits = retriever.search("face covering mask respiratory protection", k=5)
+    assert hits[0].clause_id == "HCS-2.5"
+
+
 def test_restricted_zone_query_finds_access_control(retriever: HybridRetriever) -> None:
     hits = retriever.search("restricted zone unauthorised entry authorisation", k=5)
     assert hits[0].clause_id in {"HCS-3.1", "HCS-3.2"}

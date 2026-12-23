@@ -21,6 +21,13 @@ class Settings(BaseSettings):
 
     # --- persistence -------------------------------------------------------
     database_url: str = "sqlite:///./vigil.db"
+    # Add libpq TLS settings to the SQLAlchemy/psycopg connection URL. Required
+    # explicitly for PostgreSQL in production (for example "require" or
+    # "verify-full" with database_ssl_root_cert).
+    database_ssl_mode: (
+        Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] | None
+    ) = None
+    database_ssl_root_cert: str | None = None
     vector_backend: Literal["memory", "pgvector"] = "memory"
     memory_store_path: Path = Path("data/vector_store.json")
 
@@ -32,9 +39,17 @@ class Settings(BaseSettings):
     llm_backend: Literal["fake", "openai", "anthropic"] = "fake"
     reasoning_model: str = "gpt-4o"
     fast_model: str = "gpt-4o-mini"
+    llm_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    # Reasoning-heavy providers (for example Meta Muse) can spend thousands
+    # of tokens before emitting the JSON answer.
+    llm_max_tokens: int = Field(default=6000, ge=256, le=32000)
+    chat_max_tokens: int = Field(default=2500, ge=256, le=32000)
 
     openai_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
+    # Optional gateways/proxies (Azure-style relays, LiteLLM, vLLM, Ollama).
+    openai_base_url: str | None = None
+    anthropic_base_url: str | None = None
 
     # --- retrieval / agent -------------------------------------------------
     retrieve_k: int = Field(default=12, ge=1, le=100)
@@ -49,6 +64,8 @@ class Settings(BaseSettings):
     yolo_label_map: Path | None = None
     ppe_iou_threshold: float = 0.30
     detection_confidence: float = 0.35
+    max_image_pixels: int = Field(default=25_000_000, ge=100_000, le=200_000_000)
+    min_image_side: int = Field(default=480, ge=64, le=4096)
 
     # --- serving -----------------------------------------------------------
     # JSON list or comma-separated. `*` is fine for local dev; set explicit
@@ -60,14 +77,37 @@ class Settings(BaseSettings):
     admin_password: SecretStr | None = None
     session_secret: SecretStr | None = None
     auth_session_hours: int = Field(default=8, ge=1, le=168)
+    # Server-side idle timeout for admin sessions; 0 disables only the idle cap
+    # and keeps the absolute auth_session_hours expiry.
+    auth_session_idle_minutes: int = Field(default=60, ge=0, le=10_080)
+    # Normal users can self-register email/password accounts with isolated
+    # analyses. Set false to close public registration.
+    allow_registration: bool = True
     max_upload_mb: int = Field(default=15, ge=1, le=100)
     # CPU-bound image previews are cheap to spam, so cap them per client.
     analyze_rate_limit: int = Field(default=60, ge=1, le=1000)
     analyze_rate_window_seconds: int = Field(default=300, ge=1)
+    # Policy chat spends tokens when a real provider is configured; cap it per client.
+    chat_rate_limit: int = Field(default=30, ge=1, le=1000)
+    chat_rate_window_seconds: int = Field(default=300, ge=1)
+    # When false, only signed-in accounts (normal users or administrators) get
+    # model-backed chat replies; visitors still get grounded answers from the
+    # local policy responder.
+    chat_visitor_model: bool = True
     login_rate_limit: int = Field(default=10, ge=1, le=100)
     login_rate_window_seconds: int = Field(default=900, ge=1)
 
-    @field_validator("api_key", "admin_password", "session_secret", "yolo_label_map", mode="before")
+    @field_validator(
+        "api_key",
+        "admin_password",
+        "session_secret",
+        "database_ssl_mode",
+        "database_ssl_root_cert",
+        "yolo_label_map",
+        "openai_base_url",
+        "anthropic_base_url",
+        mode="before",
+    )
     @classmethod
     def _blank_is_none(cls, value: Any) -> Any:
         # docker compose passes unset env vars as ""; treat that as "not set".

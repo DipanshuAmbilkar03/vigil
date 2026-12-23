@@ -58,6 +58,15 @@ required in all controlled work areas. Footwear must be in serviceable
 condition. Open footwear, including sandals and soft trainers, is prohibited
 irrespective of the task being performed.
 
+## HCS-2.5 Face coverings and respiratory protection
+
+Where a task risk assessment identifies a dust, fume or airborne particulate
+hazard, every person exposed must wear a face covering or respirator
+appropriate to that hazard. A mask must cover the nose and mouth and remain in
+place for the whole duration of exposure. Where a tight-fitting respirator is
+required it must be fit-checked before use. A face covering does not replace
+the minimum PPE set in HCS-2.1.
+
 ## HCS-3.1 Restricted zones
 
 A restricted zone must be physically demarcated and signed at every entry

@@ -8,11 +8,14 @@ The vision layer emits `FrameObservations`, the event layer turns those into
 
 from __future__ import annotations
 
+import base64
+import binascii
+import re
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 # Normalised coordinates: (x1, y1, x2, y2) in 0..1 image space.
 BBox = tuple[float, float, float, float]
@@ -47,6 +50,7 @@ class FrameObservations(BaseModel):
 class HazardType(StrEnum):
     PPE_MISSING_HELMET = "ppe_missing_helmet"
     PPE_MISSING_VEST = "ppe_missing_vest"
+    PPE_MISSING_MASK = "ppe_missing_mask"
     UNAUTHORIZED_ZONE = "unauthorized_zone"
     PEDESTRIAN_VEHICLE_PROXIMITY = "pedestrian_vehicle_proximity"
 
@@ -56,6 +60,7 @@ class HazardType(StrEnum):
 HAZARD_LABELS: dict[HazardType, str] = {
     HazardType.PPE_MISSING_HELMET: "Person without head protection",
     HazardType.PPE_MISSING_VEST: "Person without high-visibility vest",
+    HazardType.PPE_MISSING_MASK: "Person without face covering",
     HazardType.UNAUTHORIZED_ZONE: "Person in a restricted zone",
     HazardType.PEDESTRIAN_VEHICLE_PROXIMITY: "Pedestrian close to moving plant",
 }
@@ -63,6 +68,7 @@ HAZARD_LABELS: dict[HazardType, str] = {
 SEVERITY_HINTS: dict[HazardType, str] = {
     HazardType.PPE_MISSING_HELMET: "high",
     HazardType.PPE_MISSING_VEST: "medium",
+    HazardType.PPE_MISSING_MASK: "medium",
     HazardType.UNAUTHORIZED_ZONE: "high",
     HazardType.PEDESTRIAN_VEHICLE_PROXIMITY: "critical",
 }
@@ -98,6 +104,11 @@ class ChunkRecord(BaseModel):
     text: str
     source: str
     section_path: str = ""
+    document_title: str = ""
+    document_owner: str = ""
+    document_revision: str = ""
+    document_status: str = ""
+    synthetic: bool = False
 
 
 class RetrievedChunk(ChunkRecord):
@@ -136,6 +147,27 @@ class Citation(BaseModel):
     source: str
     quote: str
     score: float | None = None
+    # Authoritative clause metadata, filled in after verification so the
+    # console can render a complete regulation card without another request.
+    text: str = ""
+    document_title: str = ""
+    document_owner: str = ""
+    document_revision: str = ""
+    document_status: str = ""
+    section_path: str = ""
+    synthetic: bool = False
+    verified: bool = False
+    quote_verified: bool = False
+    applicable: bool = False
+
+
+class RuleCheck(BaseModel):
+    """One deterministic post-assessment check, rendered as a badge in the UI."""
+
+    id: str
+    label: str
+    status: Literal["pass", "warn", "fail"]
+    detail: str
 
 
 class Assessment(BaseModel):
@@ -170,4 +202,124 @@ class IncidentReport(BaseModel):
     needs_human_review: bool = False
     attempts: int = 1
     latency_ms: int = 0
+    rule_checks: list[RuleCheck] = Field(default_factory=list)
     trace: dict[str, Any] = Field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------- #
+# policy library
+# --------------------------------------------------------------------------- #
+class PolicyClause(BaseModel):
+    chunk_id: str = ""
+    clause_id: str
+    title: str
+    text: str
+    source: str
+    section_path: str = ""
+    document_title: str = ""
+    document_owner: str = ""
+    document_revision: str = ""
+    document_status: str = ""
+    synthetic: bool = False
+    hazards: list[str] = Field(default_factory=list)
+
+
+class PolicyDocument(BaseModel):
+    title: str
+    source: str
+    owner: str = ""
+    revision: str = ""
+    status: str = ""
+    synthetic: bool = False
+    clause_count: int = 0
+    clauses: list[PolicyClause] = Field(default_factory=list)
+
+
+class PolicyLibrary(BaseModel):
+    documents: list[PolicyDocument] = Field(default_factory=list)
+    clause_count: int = 0
+    synthetic: bool = False
+    notice: str = ""
+
+
+# --------------------------------------------------------------------------- #
+# policy copilot chat
+# --------------------------------------------------------------------------- #
+ChatAction = Annotated[str, Field(max_length=240)]
+ChatClauseId = Annotated[str, Field(max_length=32)]
+MAX_CHAT_IMAGE_DATA_URL_CHARS = 2_500_000
+_CHAT_IMAGE_DATA_URL_RE = re.compile(r"^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$")
+
+
+class ChatTurn(BaseModel):
+    """One prior message in a policy chat; assistant turns are kept for context."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatFinding(BaseModel):
+    """A compact snapshot of one analyzed finding shown beside the chat."""
+
+    hazard: str = Field(default="", max_length=64)
+    hazard_label: str = Field(default="", max_length=160)
+    severity: str = Field(default="", max_length=16)
+    summary: str = Field(default="", max_length=600)
+    required_actions: list[ChatAction] = Field(default_factory=list, max_length=8)
+    clause_ids: list[ChatClauseId] = Field(default_factory=list, max_length=8)
+    needs_human_review: bool = False
+
+
+class ChatContext(BaseModel):
+    """What the current photo shows, sent by the console for grounded answers."""
+
+    frame_ref: str = Field(default="", max_length=256)
+    description: str = Field(default="", max_length=1500)
+    findings: list[ChatFinding] = Field(default_factory=list, max_length=12)
+    # Optional bounded thumbnail of the active photo. The console re-encodes it
+    # as a metadata-free JPEG so the configured model can answer visual
+    # questions; it is never returned in a reply or persisted by chat.
+    image_data_url: str = Field(
+        default="",
+        max_length=MAX_CHAT_IMAGE_DATA_URL_CHARS,
+        repr=False,
+    )
+
+    @field_validator("image_data_url")
+    @classmethod
+    def _validate_image_data_url(cls, value: str) -> str:
+        if not value:
+            return ""
+        if not _CHAT_IMAGE_DATA_URL_RE.match(value):
+            raise ValueError(
+                "image_data_url must be a base64 image/jpeg, image/png, or image/webp data URL"
+            )
+        try:
+            base64.b64decode(value.split(",", 1)[1], validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("image_data_url contains invalid base64 data") from exc
+        return value
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=8)
+    context: ChatContext = Field(default_factory=ChatContext)
+
+    @field_validator("message")
+    @classmethod
+    def _clean_message(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("message must not be empty")
+        return cleaned
+
+
+class ChatReply(BaseModel):
+    answer: str
+    citations: list[Citation] = Field(default_factory=list)
+    follow_up_questions: list[str] = Field(default_factory=list)
+    grounded: bool = False
+    mode: Literal["local", "model"] = "local"
+    model: str = "local-policy-responder"
+    notice: str = ""

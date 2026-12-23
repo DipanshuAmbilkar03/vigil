@@ -2,6 +2,10 @@
 
 **Document owner:** Logistics Manager · **Revision:** v1.4
 
+> This is a synthetic companion plan written for the Vigil demo. Clause
+> identifiers follow the plan's own numbering (`TMP-x.y`) and deliberately do
+> not reproduce statutory traffic-management text.
+
 ## TMP-1.1 Purpose
 
 This plan controls the interaction between delivery vehicles, site plant and

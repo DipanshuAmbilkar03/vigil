@@ -4,7 +4,9 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: vigil
-      POSTGRES_PASSWORD: vigil
+      # Fail closed until a password is set in .env:
+      #   VIGIL_POSTGRES_PASSWORD=$(openssl rand -hex 24)
+      POSTGRES_PASSWORD: "${VIGIL_POSTGRES_PASSWORD:?set VIGIL_POSTGRES_PASSWORD in .env}"
       POSTGRES_DB: vigil
     ports:
       # Local-only: a production database must not be reachable from the host.
@@ -31,7 +33,12 @@ services:
       - ./models:/app/models:ro
     environment:
       VIGIL_ENV: prod
-      VIGIL_DATABASE_URL: postgresql+psycopg://vigil:vigil@db:5432/vigil
+      VIGIL_DATABASE_URL: "postgresql+psycopg://vigil:${VIGIL_POSTGRES_PASSWORD:?set VIGIL_POSTGRES_PASSWORD in .env}@db:5432/vigil"
+      # The bundled Compose network is private and the Postgres container ships
+      # without TLS. Production requires an explicit choice; use require or
+      # verify-full (with VIGIL_DATABASE_SSL_ROOT_CERT) for external databases.
+      VIGIL_DATABASE_SSL_MODE: "${VIGIL_DATABASE_SSL_MODE:-disable}"
+      VIGIL_DATABASE_SSL_ROOT_CERT: "${VIGIL_DATABASE_SSL_ROOT_CERT:-}"
       VIGIL_VECTOR_BACKEND: pgvector
       VIGIL_EMBEDDING_BACKEND: "${VIGIL_EMBEDDING_BACKEND:-hash}"
       VIGIL_EMBEDDING_MODEL: "${VIGIL_EMBEDDING_MODEL:-text-embedding-3-small}"
@@ -39,7 +46,12 @@ services:
       VIGIL_LLM_BACKEND: "${VIGIL_LLM_BACKEND:-fake}"
       VIGIL_OPENAI_API_KEY: "${VIGIL_OPENAI_API_KEY:-}"
       VIGIL_ANTHROPIC_API_KEY: "${VIGIL_ANTHROPIC_API_KEY:-}"
-      # Set this before exposing the service publicly.
+      # Admin sign-in or an automation token must be set before exposing the
+      # service publicly. Visitors cannot read persisted incidents without it.
+      VIGIL_ADMIN_PASSWORD: "${VIGIL_ADMIN_PASSWORD:-}"
+      VIGIL_SESSION_SECRET: "${VIGIL_SESSION_SECRET:-}"
+      VIGIL_AUTH_SESSION_HOURS: "${VIGIL_AUTH_SESSION_HOURS:-8}"
+      VIGIL_AUTH_SESSION_IDLE_MINUTES: "${VIGIL_AUTH_SESSION_IDLE_MINUTES:-60}"
       VIGIL_API_KEY: "${VIGIL_API_KEY:-}"
       VIGIL_CORS_ORIGINS: "${VIGIL_CORS_ORIGINS:-*}"
       VIGIL_MAX_UPLOAD_MB: "${VIGIL_MAX_UPLOAD_MB:-15}"

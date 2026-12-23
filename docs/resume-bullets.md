@@ -23,29 +23,42 @@ Docker, Modal, GitHub Actions
   policy-cited incident reports, combining a fine-tuned YOLO11s detector,
   relational PPE rules, hybrid retrieval, and a LangGraph assess/verify/repair
   loop (Python, FastAPI, PyTorch, LangGraph).
-- Fine-tuned YOLO11s on 2,801 construction-site images, reaching **0.826 mAP50**
-  overall and **0.903 helmet AP50 / 0.908 vest AP50**; shipped the weights with a
-  class map so the runtime needs no code changes.
+- Fine-tuned YOLO11s on 2,801 construction-site images across 10 classes,
+  reaching **0.826 mAP50** overall and **0.903 helmet / 0.924 mask / 0.908 vest
+  AP50**; shipped a 10-class label map so the runtime uses explicit negative,
+  cone, machinery and vehicle detections with no code changes.
 - Designed clause-aware hybrid retrieval (BM25 + dense embeddings, reciprocal
-  rank fusion, lexical reranker), lifting **recall@1 from 0.81 to 0.86** and
-  **MRR from 0.90 to 0.93** on a 21-query golden set.
+  rank fusion, lexical reranker), lifting **recall@1 from 0.83 to 0.87** and
+  **MRR from 0.91 to 0.94** on a 23-query golden set.
 - Enforced grounding in code rather than prompts: every citation must resolve to
   a retrieved clause and quote it verbatim, with one repair round; achieved
   **1.00 grounding, 1.00 citation accuracy, 0 fabricated citations** and zero
   severity-floor violations across the eval suite.
-- Shipped a production-shaped service: API-key auth, upload limits,
-  health/readiness probes, SQLAlchemy audit trail, Docker Compose with Postgres +
-  pgvector, and a GHCR release workflow that builds, smoke-tests, and publishes
-  the container. Both SQLite/memory and Postgres/pgvector profiles run in CI;
-  **90 tests**, clean `ruff`/`mypy`.
+- Shipped a production-shaped service: API-key/auth session gating, upload
+  limits, health/readiness probes, SQLAlchemy audit trail, Docker Compose with
+  Postgres + pgvector, and a GHCR release workflow that builds, smoke-tests, and
+  publishes the container. Both SQLite/memory and Postgres/pgvector profiles run
+  in CI; **177 tests**, clean `ruff`/`mypy`.
+- Built an end-to-end grounded policy chat: a chat sidebar answers
+  rules/regulation questions with the active photo's findings as context and
+  renders verified clause citation cards. Model replies are validated against
+  retrieved clauses and quotes, with a deterministic local fallback on unknown
+  citations or provider failure; the browser only calls a rate-limited
+  same-origin `/chat` endpoint so provider API keys stay server-side, with
+  `VIGIL_CHAT_VISITOR_MODEL` gating visitor access to the model.
 - Built a responsive three-view safety-operations console served by FastAPI
-  itself — a persistent sidebar and light/dark theme around a frame check,
-  searchable incident log with persisted human review, and policy library with
-  hybrid-search inspection and ingestion. Reviewer-facing screens stay free of
-  backend and storage chrome; Tabler components are vendored so the page needs
-  no CDN or JS build. The whole stack runs offline with a deterministic responder
-  and hash embeddings, and switches to OpenAI/Anthropic + pgvector through
-  environment variables.
+  itself — a responsive Graphite dark-by-default design with a quiet darker
+  sidebar (wordmark, search, New image pill, policy and recent-check
+  lists, profile row), a centered home headline with a pill composer,
+  selectable Midnight Navy, Deep Pine, Warm Espresso and Black palettes in
+  Settings, collapsible desktop sidebar and mobile drawer, locally vendored
+  fonts, and an optional light theme around a frame check, searchable incident
+  log with persisted human review, and a default policy library with full
+  clause cards grouped by document. Citations render full clause text,
+  owner/revision metadata, verbatim quotes, verification badges and five rule
+  checks; the bundled corpus is clearly marked synthetic. The whole stack runs
+  offline with a deterministic responder and hash embeddings, and switches to
+  OpenAI/Anthropic + pgvector through environment variables.
 - Deployed the demo publicly on Modal's free Starter credits: a scale-to-zero,
   single-container ASGI app with a persistent Volume for SQLite and the policy
   index. Verified the full loop on the public URL — 7 detections → 3 grounded
@@ -69,8 +82,8 @@ Docker · Modal · GitHub Actions · pytest · ruff · mypy
 ## Interview stories
 
 **"The severity matrix outranked every specific clause."**
-A clause that mentions every hazard won on body similarity for all four hazard
-types, so reports cited the matrix instead of the specific rule. Fixed by
+A clause that mentions every hazard won on body similarity for every hazard
+type, so reports cited the matrix instead of the specific rule. Fixed by
 weighting clause-title coverage at 0.40 in the reranker, with a regression test.
 Lesson: in regulatory text, titles are the curated signal.
 
@@ -94,11 +107,12 @@ claiming production readiness.
 | Detector mAP50 | 0.826 (validation) |
 | Helmet / vest / person AP50 | 0.903 / 0.908 / 0.839 |
 | Recall | 0.766 |
-| Retrieval recall@1 | 0.86 with reranker (0.81 without) |
-| MRR | 0.93 (0.90 without) |
+| Retrieval recall@1 | 0.87 with reranker (0.83 without) |
+| MRR | 0.94 (0.91 without) |
 | Grounding / citation accuracy | 1.00 / 1.00 |
 | Severity-floor violations | 0 |
-| Tests | 90 |
+| Tests | 177 |
+| Policy corpus | 24 clauses, 5 hazards, synthetic demo corpus |
 | Dataset | 2,801 images, 10 classes, CC BY 4.0 |
 
 ## What I would build next

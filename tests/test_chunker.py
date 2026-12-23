@@ -60,6 +60,37 @@ def test_invalid_chunk_sizes_rejected() -> None:
         chunk_sections(sections, max_words=100, overlap=100)
 
 
+def test_document_heading_is_metadata_not_a_clause() -> None:
+    """The H1 title/front matter must never become a citable pseudo-clause."""
+    sections = parse_markdown(MANUAL.read_text(encoding="utf-8"), str(MANUAL))
+    ids = {section.clause_id for section in sections}
+    assert "Meridian" not in ids
+    assert "HCS-2.5" in ids
+    assert all(
+        section.document_title == "Meridian Construction — Site Safety Manual"
+        for section in sections
+    )
+    assert all(section.document_owner == "HSE Manager" for section in sections)
+    assert all(section.document_revision == "v3.2" for section in sections)
+    assert all(section.document_status == "controlled copy" for section in sections)
+    assert all(section.synthetic for section in sections)
+
+
+def test_chunks_carry_document_metadata() -> None:
+    sections = parse_markdown(MANUAL.read_text(encoding="utf-8"), str(MANUAL))
+    chunks = chunk_sections(sections)
+    head = next(chunk for chunk in chunks if chunk.clause_id == "HCS-2.2")
+    assert head.document_title == "Meridian Construction — Site Safety Manual"
+    assert head.synthetic is True
+
+
+def test_mask_clause_is_retrievable_in_the_corpus() -> None:
+    sections = parse_markdown(MANUAL.read_text(encoding="utf-8"), str(MANUAL))
+    mask = next(section for section in sections if section.clause_id == "HCS-2.5")
+    assert "face covering" in mask.text.lower()
+    assert "mask" in mask.text.lower()
+
+
 def test_document_without_headings_still_ingests() -> None:
     sections = parse_markdown("Just some policy text with no heading.", "notes.txt")
     assert len(sections) == 1

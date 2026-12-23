@@ -25,6 +25,12 @@ class LLMClient(Protocol):
         json_schema: dict[str, Any] | None = None,
         temperature: float = 0.0,
         max_tokens: int = 1200,
+        image_data_url: str | None = None,
     ) -> str:
-        """Return the raw text of the completion."""
+        """Return the raw text of the completion.
+
+        Providers that support vision receive `image_data_url` (a base64 JPEG,
+        PNG, or WebP data URL) alongside the text prompt. Text-only providers
+        may ignore it.
+        """
         ...

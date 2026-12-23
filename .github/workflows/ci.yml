@@ -70,6 +70,7 @@ jobs:
           # Slim image: vision is covered by the release job.
           echo "VIGIL_VISION=0" >> .env
           echo "VIGIL_API_KEY=compose-key" >> .env
+          echo "VIGIL_POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
           docker compose up -d --build
 
       - name: Wait for readiness and exercise the API
@@ -90,7 +91,12 @@ jobs:
             -H "content-type: application/json" \
             --data @data/samples/north-03-hazard.json > /tmp/reports.json
 
-          curl -fsS "http://127.0.0.1:8000/reports?limit=10" > /tmp/stored.json
+          curl -fsS -H "Authorization: Bearer compose-key" \
+            "http://127.0.0.1:8000/reports?limit=10" > /tmp/stored.json
+
+          # Saved incidents are private when authentication is configured.
+          test "$(curl -s -o /dev/null -w '%{http_code}' \
+            http://127.0.0.1:8000/reports)" = "401"
 
           python - <<'PY'
           import json

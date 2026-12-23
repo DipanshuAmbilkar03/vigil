@@ -13,14 +13,25 @@
       (() => {
         try {
           const stored = localStorage.getItem("vigil-theme");
-          const system = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-          document.documentElement.dataset.theme = stored === "light" || stored === "dark" ? stored : system;
+          const storedPalette = localStorage.getItem("vigil-theme-palette");
+          document.documentElement.dataset.theme = stored === "light" ? "light" : "dark";
+          document.documentElement.dataset.palette = [
+            "graphite",
+            "midnight",
+            "pine",
+            "espresso",
+            "black",
+          ].includes(storedPalette)
+            ? storedPalette
+            : "graphite";
         } catch {
-          document.documentElement.dataset.theme = "light";
+          document.documentElement.dataset.theme = "dark";
+          document.documentElement.dataset.palette = "graphite";
         }
       })();
     </script>
-    <link rel="stylesheet" href="vendor/tabler/tabler.min.css" />
+    <link rel="preload" href="vendor/fonts/newsreader-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="vendor/fonts/inter-400-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -121,6 +132,25 @@
         <path d="M11 16a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
         <path d="M8 11v-4a4 4 0 1 1 8 0v4" />
       </symbol>
+      <symbol id="i-panel" viewBox="0 0 24 24">
+        <path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2" />
+        <path d="M9 4v16" />
+      </symbol>
+      <symbol id="i-image-plus" viewBox="0 0 24 24">
+        <path d="M15 8h.01" />
+        <path d="M12.5 20h-8.5a3 3 0 0 1 -3 -3v-10a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v5.5" />
+        <path d="M3 16l5 -5c.928 -.893 2.072 -.893 3 0l3 3" />
+        <path d="M19 16v6" />
+        <path d="M16 19h6" />
+      </symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24">
+        <path d="M12 19l0 -14" />
+        <path d="M6 11l6 -6l6 6" />
+      </symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24">
+        <path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065z" />
+        <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+      </symbol>
     </svg>
 
     <a class="skip-link" href="#main-content">Skip to content</a>
@@ -129,18 +159,27 @@
       <aside class="app-sidebar" id="app-sidebar" aria-label="Main navigation">
         <div class="sidebar-brand-row">
           <a class="brand" href="#analyze" aria-label="Vigil home">
-            <span class="brand-mark"><svg class="icon"><use href="#i-shield-check"></use></svg></span>
-            <span class="brand-copy">
-              <strong>Vigil</strong>
-              <small>Safety operations</small>
-            </span>
+            <span class="brand-wordmark">Vigil</span>
           </a>
-          <button id="sidebar-close" class="icon-button sidebar-close" type="button" aria-label="Close menu">
-            <svg class="icon"><use href="#i-x"></use></svg>
-          </button>
+          <div class="sidebar-top-actions">
+            <button id="sidebar-search" class="icon-button sidebar-icon-button" type="button" aria-label="Search the policy library" title="Search policies">
+              <svg class="icon"><use href="#i-search"></use></svg>
+            </button>
+            <button id="sidebar-collapse" class="icon-button sidebar-icon-button" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">
+              <svg class="icon"><use href="#i-panel"></use></svg>
+            </button>
+            <button id="sidebar-close" class="icon-button sidebar-close" type="button" aria-label="Close menu">
+              <svg class="icon"><use href="#i-x"></use></svg>
+            </button>
+          </div>
         </div>
 
-        <nav class="app-nav">
+        <button id="new-image" class="sidebar-primary-action" type="button">
+          <span class="sidebar-primary-icon"><svg class="icon"><use href="#i-image-plus"></use></svg></span>
+          <span>New image</span>
+        </button>
+
+        <nav class="app-nav" aria-label="Workspace">
           <span id="nav-indicator" class="nav-indicator" aria-hidden="true"></span>
           <a class="nav-item active" href="#analyze" data-view="analyze">
             <svg class="icon"><use href="#i-camera"></use></svg>
@@ -157,14 +196,35 @@
           </a>
         </nav>
 
+        <section class="sidebar-section" aria-labelledby="sidebar-saved-label">
+          <span id="sidebar-saved-label" class="nav-section-label">Policies</span>
+          <div id="sidebar-pinned" class="sidebar-list">
+            <div class="sidebar-skeleton" aria-hidden="true"></div>
+            <div class="sidebar-skeleton short" aria-hidden="true"></div>
+          </div>
+        </section>
+
+        <section class="sidebar-section sidebar-recents-section" aria-labelledby="sidebar-recent-label">
+          <span id="sidebar-recent-label" class="nav-section-label">Recent</span>
+          <div id="sidebar-recents" class="sidebar-list">
+            <div class="sidebar-skeleton" aria-hidden="true"></div>
+            <div class="sidebar-skeleton medium" aria-hidden="true"></div>
+            <div class="sidebar-skeleton short" aria-hidden="true"></div>
+          </div>
+        </section>
+
         <div class="sidebar-foot">
-          <button id="api-access" class="sidebar-action admin-action" type="button">
-            <svg class="icon"><use href="#i-lock"></use></svg>
-            <span id="api-access-label">Admin sign in</span>
+          <button id="api-access" class="sidebar-profile admin-action" type="button" title="Account and access">
+            <span id="profile-avatar" class="profile-avatar" aria-hidden="true">V</span>
+            <span class="profile-copy">
+              <span id="api-access-label" class="profile-name">Visitor</span>
+            </span>
           </button>
-          <button id="theme-toggle" class="sidebar-action" type="button" aria-label="Switch to dark mode">
-            <svg class="icon"><use id="theme-icon" href="#i-moon"></use></svg>
-            <span>Appearance</span>
+          <button id="settings-toggle" class="icon-button sidebar-theme-toggle" type="button" aria-label="Open settings" title="Settings">
+            <svg class="icon"><use href="#i-settings"></use></svg>
+          </button>
+          <button id="theme-toggle" class="icon-button sidebar-theme-toggle" type="button" aria-label="Switch to light mode">
+            <svg class="icon"><use id="theme-icon" href="#i-sun"></use></svg>
           </button>
         </div>
       </aside>
@@ -172,6 +232,9 @@
       <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
 
       <div class="app-main">
+        <button id="sidebar-expand" class="icon-button sidebar-expand" type="button" aria-label="Expand sidebar" title="Expand sidebar" hidden>
+          <svg class="icon"><use href="#i-panel"></use></svg>
+        </button>
         <header class="mobile-bar">
           <button id="menu-toggle" class="icon-button" type="button" aria-label="Open menu" aria-controls="app-sidebar" aria-expanded="false">
             <svg class="icon"><use href="#i-menu"></use></svg>
@@ -183,18 +246,20 @@
         </header>
 
         <main id="main-content" class="page-content">
-          <section id="view-analyze" class="view" aria-labelledby="analyze-title">
-            <header class="page-head">
+          <section id="view-analyze" class="view view-analyze is-home" aria-labelledby="analyze-title">
+            <span class="analyze-corner" title="Processed locally" aria-hidden="true">
+              <svg class="icon"><use href="#i-lock"></use></svg>
+            </span>
+            <header class="page-head analyze-head">
               <div class="page-heading">
                 <h1 id="analyze-title">Frame check</h1>
-                <p>Add a site photo and review what needs attention.</p>
               </div>
               <div class="page-actions">
-                <button id="add-frames" class="btn btn-primary" type="button">
+                <button id="add-frames" class="btn btn-secondary btn-sm" type="button">
                   <svg class="icon"><use href="#i-plus"></use></svg>
                   Add photo
                 </button>
-                <button id="export-session" class="btn btn-secondary" type="button" disabled>
+                <button id="export-session" class="btn btn-secondary btn-sm" type="button" disabled>
                   <svg class="icon"><use href="#i-download"></use></svg>
                   Export
                 </button>
@@ -202,6 +267,7 @@
             </header>
 
             <div class="analyze-grid">
+              <div class="analyze-main">
               <section class="card app-card frame-card" aria-labelledby="frame-title">
                 <div class="panel-head">
                   <div class="panel-title">
@@ -211,23 +277,16 @@
                   <button id="clear-session" class="text-button" type="button" hidden>Start over</button>
                 </div>
                 <div class="panel-body frame-body">
-                  <input id="file" class="sr-only" type="file" accept="image/*" multiple aria-label="Photo files" />
+                  <input id="file" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Photo files" />
+                  <input id="camera-file" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="Take a photo" />
 
                   <div id="drop" class="dropzone">
                     <span class="dropzone-icon"><svg class="icon"><use href="#i-photo"></use></svg></span>
-                    <h3>Upload a site photo</h3>
-                    <p>JPG, PNG, or WebP up to 15 MB</p>
+                    <h3>Add a site photo</h3>
+                    <p>Drop, paste, or choose a JPG, PNG, or WebP up to 15 MB.</p>
                     <div class="dropzone-actions">
-                      <label id="upload" class="btn btn-primary" for="file" role="button" tabindex="0">
-                        <svg class="icon"><use href="#i-upload"></use></svg>
-                        Choose photo
-                      </label>
-                      <button id="sample" class="btn btn-secondary" type="button">Use sample</button>
+                      <button id="dropzone-pick" class="btn btn-secondary" type="button">Choose a photo</button>
                     </div>
-                    <p class="dropzone-note">
-                      <svg class="icon"><use href="#i-lock"></use></svg>
-                      Processed on this machine and never uploaded to a third party.
-                    </p>
                   </div>
 
                   <div id="queue" class="queue" aria-label="Photos in this check" hidden></div>
@@ -238,6 +297,10 @@
                       <canvas id="overlay" aria-hidden="true"></canvas>
                     </div>
                     <figcaption>
+                      <label id="camera-replace" class="btn btn-secondary btn-sm" for="camera-file" role="button" tabindex="0">
+                        <svg class="icon"><use href="#i-camera"></use></svg>
+                        Take photo
+                      </label>
                       <label id="replace" class="btn btn-secondary btn-sm" for="file" role="button" tabindex="0">
                         <svg class="icon"><use href="#i-photo"></use></svg>
                         Add another photo
@@ -246,6 +309,7 @@
                   </figure>
 
                   <div id="detection-summary" class="detection-summary" hidden></div>
+                  <p id="frame-warnings" class="frame-warnings" role="status" hidden></p>
                   <p id="status" class="status-line" role="status"></p>
                 </div>
               </section>
@@ -270,6 +334,44 @@
                   </div>
                 </div>
               </section>
+              </div>
+
+              <aside class="chat-card" id="policy-chat" aria-labelledby="chat-title">
+                <div class="panel-head chat-head">
+                  <div class="panel-title chat-title-row">
+                    <span class="chat-mark" aria-hidden="true"><svg class="icon"><use href="#i-shield-check"></use></svg></span>
+                    <h2 id="chat-title">Policy chat</h2>
+                  </div>
+                  <button id="chat-clear" class="text-button" type="button">Reset chat</button>
+                </div>
+                <div id="chat-context" class="chat-context" aria-live="polite"></div>
+                <div id="chat-scroll" class="chat-scroll">
+                  <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Policy chat messages"></div>
+                </div>
+                <div class="chat-compose-wrap">
+                  <form id="chat-form" class="chat-composer">
+                    <label id="upload" class="chat-attach" for="file" role="button" tabindex="0" aria-label="Add a site photo" title="Add a site photo">
+                      <svg class="icon"><use href="#i-plus"></use></svg>
+                    </label>
+                    <label for="chat-input" class="sr-only">Ask about a hazard or site rule</label>
+                    <textarea id="chat-input" name="message" rows="1" maxlength="1000" placeholder="Ask about a hazard or site rule…" autocomplete="off"></textarea>
+                    <button id="chat-send" class="chat-send" type="submit" aria-label="Send question">
+                      <svg class="icon"><use href="#i-arrow-up"></use></svg>
+                    </button>
+                  </form>
+                  <div id="chat-suggestions" class="chat-suggestions" aria-label="Suggested questions"></div>
+                  <div id="chat-quick-actions" class="chat-quick-actions">
+                    <button id="sample" class="chat-quick" type="button">
+                      <svg class="icon"><use href="#i-photo"></use></svg>
+                      Use sample
+                    </button>
+                    <label id="camera" class="chat-quick" for="camera-file" role="button" tabindex="0">
+                      <svg class="icon"><use href="#i-camera"></use></svg>
+                      Take photo
+                    </label>
+                  </div>
+                </div>
+              </aside>
             </div>
           </section>
 
@@ -277,7 +379,6 @@
             <header class="page-head">
               <div class="page-heading">
                 <h1 id="log-title">Incidents</h1>
-                <p>Search the audit trail and record a review decision.</p>
                 <p id="incident-summary" class="page-summary"></p>
               </div>
               <div class="page-actions">
@@ -316,8 +417,9 @@
                   <option value="">All hazards</option>
                   <option value="ppe_missing_helmet">Missing head protection</option>
                   <option value="ppe_missing_vest">Missing hi-vis vest</option>
+                  <option value="ppe_missing_mask">Missing face covering</option>
                   <option value="unauthorized_zone">Restricted zone</option>
-                  <option value="pedestrian_vehicle_proximity">Worker–vehicle proximity</option>
+                  <option value="pedestrian_vehicle_proximity">Worker–moving plant proximity</option>
                 </select>
                 <label class="check">
                   <input id="review-only" type="checkbox" />
@@ -340,13 +442,12 @@
             <header class="page-head">
               <div class="page-heading">
                 <h1 id="policy-title">Policy library</h1>
-                <p>Search the clauses behind each finding, or add site documents.</p>
                 <p class="page-summary"><span id="policy-chunks">—</span> clauses indexed</p>
               </div>
               <div class="page-actions">
-                <button class="btn btn-secondary" type="button" data-open-dialog="ingest-dialog" data-admin-only hidden>
-                  <svg class="icon"><use href="#i-file"></use></svg>
-                  Add documents
+                <button id="add-policies" class="btn btn-primary" type="button" data-add-policies>
+                  <svg class="icon"><use href="#i-plus"></use></svg>
+                  Add policies
                 </button>
               </div>
             </header>
@@ -360,30 +461,28 @@
                 </span>
                 <button class="btn btn-primary" type="submit">Search</button>
               </form>
-              <div class="suggestions" aria-label="Suggested searches">
-                <button type="button" data-query="head protection">Head protection</button>
-                <button type="button" data-query="high-visibility clothing">Hi-vis clothing</button>
-                <button type="button" data-query="restricted zone entry">Restricted zones</button>
-                <button type="button" data-query="pedestrian plant segregation">Plant segregation</button>
-              </div>
             </section>
+
+            <div id="policy-notice" class="notice-banner" role="note" hidden></div>
 
             <section class="card app-card policy-results-panel" aria-labelledby="policy-results-title">
               <div class="panel-head">
                 <div class="panel-title">
-                  <h2 id="policy-results-title">Results</h2>
+                  <h2 id="policy-results-title">Policy library</h2>
                   <span id="policy-meta" class="panel-meta"></span>
                 </div>
-                <label class="check check-small">
-                  <input id="show-scores" type="checkbox" />
-                  <span>Match scores</span>
-                </label>
+                <div class="panel-tools">
+                  <button id="policy-clear" class="text-button" type="button" hidden>Show full library</button>
+                  <label class="check check-small">
+                    <input id="show-scores" type="checkbox" />
+                    <span>Match scores</span>
+                  </label>
+                </div>
               </div>
               <div id="policy-results" class="policy-results hide-scores">
                 <div class="empty-state">
                   <span class="empty-icon"><svg class="icon"><use href="#i-book"></use></svg></span>
-                  <h3>Search the policy library</h3>
-                  <p>Try “head protection” to see the clauses behind a finding.</p>
+                  <h3>Loading the policy library…</h3>
                 </div>
               </div>
             </section>
@@ -405,37 +504,178 @@
 
     <dialog id="admin-dialog" class="dialog admin-dialog" aria-labelledby="admin-title">
       <div class="dialog-head">
-        <h2 id="admin-title">Administrator sign in</h2>
-        <button class="icon-button" type="button" data-close="admin-dialog" aria-label="Close administrator sign in">
+        <h2 id="admin-title">Account &amp; access</h2>
+        <button class="icon-button" type="button" data-close="admin-dialog" aria-label="Close account dialog">
           <svg class="icon"><use href="#i-x"></use></svg>
         </button>
       </div>
       <div class="dialog-body">
-        <p class="help-text">
-          Visitors can browse incidents, search the policy library, and analyze photos. Signing in lets you save analyses, add policy documents, and record review decisions.
-        </p>
-        <form id="admin-form" class="admin-form">
-          <label for="admin-password">Password</label>
-          <input id="admin-password" type="password" autocomplete="current-password" spellcheck="false" required />
-          <p id="admin-status" class="hint" role="status"></p>
-          <button id="admin-signin" class="btn btn-primary" type="submit">Sign in</button>
-        </form>
+        <p id="auth-message" class="hint auth-message" role="alert" hidden></p>
         <div id="admin-session" class="admin-session" hidden>
-          <p class="help-text">You are signed in on this browser. The session ends automatically, or you can sign out now.</p>
-          <button id="admin-signout" class="btn btn-secondary" type="button">Sign out</button>
+          <p id="account-session-copy" class="help-text">Signed in on this browser.</p>
+          <div class="admin-session-actions">
+            <button id="admin-add-policies" class="btn btn-primary btn-sm" type="button" data-add-policies>Add policies</button>
+            <button id="admin-signout" class="btn btn-secondary btn-sm" type="button">Sign out</button>
+          </div>
         </div>
-        <p id="admin-note" class="hint" hidden></p>
+        <div id="auth-tabs" class="auth-tabs" role="tablist" aria-label="Account access">
+          <button id="auth-tab-login" class="auth-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="auth-panel-login" data-auth-tab="login">Sign in</button>
+          <button id="auth-tab-register" class="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel-register" data-auth-tab="register">Create account</button>
+          <button id="auth-tab-admin" class="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel-admin" data-auth-tab="admin">Admin</button>
+        </div>
+        <section id="auth-panel-login" class="auth-panel" role="tabpanel" aria-labelledby="auth-tab-login">
+          <p class="help-text">Sign in to save checks. Each account keeps its own photos, findings, and chat private.</p>
+          <form id="account-form" class="admin-form">
+            <label for="account-email">Email</label>
+            <input id="account-email" type="email" autocomplete="username" maxlength="254" spellcheck="false" required />
+            <label for="account-password">Password</label>
+            <input id="account-password" type="password" autocomplete="current-password" maxlength="512" required />
+            <p id="account-status" class="hint" role="status"></p>
+            <button id="account-signin" class="btn btn-primary" type="submit">Sign in</button>
+          </form>
+        </section>
+        <section id="auth-panel-register" class="auth-panel" role="tabpanel" aria-labelledby="auth-tab-register" hidden>
+          <p class="help-text">Create an account with your email. Nobody else can open your uploads, reports, or chat.</p>
+          <form id="register-form" class="admin-form">
+            <label for="register-email">Email</label>
+            <input id="register-email" type="email" autocomplete="email" maxlength="254" spellcheck="false" required />
+            <label for="register-password">Password</label>
+            <input id="register-password" type="password" autocomplete="new-password" minlength="8" maxlength="512" required />
+            <p class="field-hint">At least 8 characters.</p>
+            <p id="register-status" class="hint" role="status"></p>
+            <button id="register-create" class="btn btn-primary" type="submit">Create account</button>
+          </form>
+        </section>
+        <section id="auth-panel-admin" class="auth-panel" role="tabpanel" aria-labelledby="auth-tab-admin" hidden>
+          <p class="help-text">Administrators add policies and see the deployment-wide incident log.</p>
+          <form id="admin-form" class="admin-form">
+            <label for="admin-password">Administrator password</label>
+            <input id="admin-password" type="password" autocomplete="current-password" spellcheck="false" required />
+            <p id="admin-status" class="hint" role="status"></p>
+            <button id="admin-signin" class="btn btn-primary" type="submit">Sign in as admin</button>
+          </form>
+          <p id="admin-note" class="hint" hidden></p>
+        </section>
       </div>
       <div class="dialog-foot dialog-foot-row">
-        <span>The session uses a signed HttpOnly cookie and is never written to the incident log.</span>
+        <span>Private to your account</span>
         <button class="btn btn-secondary btn-sm" type="button" data-close="admin-dialog">Close</button>
+      </div>
+    </dialog>
+
+    <dialog id="settings-dialog" class="dialog settings-dialog" aria-labelledby="settings-title">
+      <div class="dialog-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="icon-button" type="button" data-close="settings-dialog" aria-label="Close settings">
+          <svg class="icon"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <section class="settings-section" aria-labelledby="settings-appearance-title">
+          <div class="settings-section-head">
+            <h3 id="settings-appearance-title">Appearance</h3>
+            <p class="help-text">Choose a dark palette for the workspace. Your palette is remembered when you switch to light mode.</p>
+          </div>
+          <fieldset class="theme-picker">
+            <legend class="settings-label">Dark theme</legend>
+            <div id="theme-options" class="theme-options">
+              <label class="theme-option" data-palette-option="graphite">
+                <input type="radio" name="theme-palette" value="graphite" checked />
+                <span class="theme-preview" aria-hidden="true">
+                  <span class="theme-preview-sidebar"></span>
+                  <span class="theme-preview-canvas">
+                    <span class="theme-preview-card"></span>
+                    <span class="theme-preview-pill"></span>
+                  </span>
+                </span>
+                <span class="theme-option-copy">
+                  <span class="theme-option-name">Graphite</span>
+                  <span class="theme-option-note">Default · neutral charcoal</span>
+                </span>
+                <span class="theme-option-check" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+              </label>
+              <label class="theme-option" data-palette-option="midnight">
+                <input type="radio" name="theme-palette" value="midnight" />
+                <span class="theme-preview" aria-hidden="true">
+                  <span class="theme-preview-sidebar"></span>
+                  <span class="theme-preview-canvas">
+                    <span class="theme-preview-card"></span>
+                    <span class="theme-preview-pill"></span>
+                  </span>
+                </span>
+                <span class="theme-option-copy">
+                  <span class="theme-option-name">Midnight Navy</span>
+                  <span class="theme-option-note">Cool blue-black</span>
+                </span>
+                <span class="theme-option-check" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+              </label>
+              <label class="theme-option" data-palette-option="pine">
+                <input type="radio" name="theme-palette" value="pine" />
+                <span class="theme-preview" aria-hidden="true">
+                  <span class="theme-preview-sidebar"></span>
+                  <span class="theme-preview-canvas">
+                    <span class="theme-preview-card"></span>
+                    <span class="theme-preview-pill"></span>
+                  </span>
+                </span>
+                <span class="theme-option-copy">
+                  <span class="theme-option-name">Deep Pine</span>
+                  <span class="theme-option-note">Quiet forest green</span>
+                </span>
+                <span class="theme-option-check" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+              </label>
+              <label class="theme-option" data-palette-option="espresso">
+                <input type="radio" name="theme-palette" value="espresso" />
+                <span class="theme-preview" aria-hidden="true">
+                  <span class="theme-preview-sidebar"></span>
+                  <span class="theme-preview-canvas">
+                    <span class="theme-preview-card"></span>
+                    <span class="theme-preview-pill"></span>
+                  </span>
+                </span>
+                <span class="theme-option-copy">
+                  <span class="theme-option-name">Warm Espresso</span>
+                  <span class="theme-option-note">Warm brown-black</span>
+                </span>
+                <span class="theme-option-check" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+              </label>
+              <label class="theme-option" data-palette-option="black">
+                <input type="radio" name="theme-palette" value="black" />
+                <span class="theme-preview" aria-hidden="true">
+                  <span class="theme-preview-sidebar"></span>
+                  <span class="theme-preview-canvas">
+                    <span class="theme-preview-card"></span>
+                    <span class="theme-preview-pill"></span>
+                  </span>
+                </span>
+                <span class="theme-option-copy">
+                  <span class="theme-option-name">Black</span>
+                  <span class="theme-option-note">Original pure black</span>
+                </span>
+                <span class="theme-option-check" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+              </label>
+            </div>
+          </fieldset>
+          <label class="settings-switch" for="settings-light-theme">
+            <span class="settings-switch-copy">
+              <span class="settings-switch-title">Light mode</span>
+              <span class="settings-switch-note">Use the bright paper theme</span>
+            </span>
+            <input id="settings-light-theme" type="checkbox" role="switch" />
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </label>
+        </section>
+      </div>
+      <div class="dialog-foot dialog-foot-row">
+        <span>Saved on this browser</span>
+        <button class="btn btn-secondary btn-sm" type="button" data-close="settings-dialog">Close</button>
       </div>
     </dialog>
 
     <dialog id="ingest-dialog" class="dialog ingest-dialog" aria-labelledby="ingest-title">
       <div class="dialog-head">
-        <h2 id="ingest-title">Add policy documents</h2>
-        <button class="icon-button" type="button" data-close="ingest-dialog" aria-label="Close add documents">
+        <h2 id="ingest-title">Add policies</h2>
+        <button class="icon-button" type="button" data-close="ingest-dialog" aria-label="Close add policies">
           <svg class="icon"><use href="#i-x"></use></svg>
         </button>
       </div>
@@ -454,10 +694,10 @@
             <input id="ingest-replace" type="checkbox" />
             <span>Replace the current library</span>
           </label>
-          <p class="hint" id="ingest-result">Markdown, plain text, or PDF. New clauses become citable immediately.</p>
+          <p class="hint" id="ingest-result">Markdown, plain text, or PDF.</p>
           <div class="dialog-actions">
             <button class="btn btn-secondary" type="button" data-close="ingest-dialog">Cancel</button>
-            <button class="btn btn-primary" type="submit">Add documents</button>
+            <button class="btn btn-primary" type="submit">Add policies</button>
           </div>
         </form>
       </div>

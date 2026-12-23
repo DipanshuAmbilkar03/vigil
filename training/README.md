@@ -1,8 +1,12 @@
 # Detector fine-tuning
 
 The reasoning stack (retrieval, grounding, severity) is fully evaluated, and the
-detector is fine-tuned and measured: **mAP50 0.826**, helmet AP50 **0.903**,
-person AP50 **0.839** (YOLO11s, 60 epochs, 640 px, one Kaggle T4).
+detector is fine-tuned and measured across all ten dataset classes: **mAP50
+0.826**, helmet AP50 **0.903**, mask AP50 **0.924**, vest AP50 **0.908**,
+person AP50 **0.839** (YOLO11s, 60 epochs, 640 px, one Kaggle T4). All ten
+classes are mapped into Vigil's canonical labels, so the shipped weights and
+`models/label_map.json` already exercise helmet, vest, face-covering, zone,
+cone, machinery and vehicle rules with no retraining required.
 
 This folder contains the self-contained Kaggle notebook that produced it, plus
 the run's artifacts. The notebook exports:
@@ -10,7 +14,7 @@ the run's artifacts. The notebook exports:
 | Artifact | Purpose |
 |---|---|
 | `vigil-ppe-yolo11s.pt` | weights → `VIGIL_YOLO_MODEL` |
-| `label_map.json` | dataset class names → Vigil canonical classes → `VIGIL_YOLO_LABEL_MAP` |
+| `label_map.json` | dataset class names → Vigil canonical labels → `VIGIL_YOLO_LABEL_MAP` |
 | `vigil_metrics.json` | overall + per-class AP50, for the README table |
 
 ## 1. Dataset
@@ -28,12 +32,14 @@ attached directly from Kaggle Datasets.
 
 It is the right fit for three reasons:
 
-1. It has `Person`, `Hardhat` and `Safety Vest` — the three classes Vigil needs.
-   The notebook's alias table already maps them (`hardhat → helmet`,
-   `safety vest → vest`), so no code changes.
-2. `NO-Hardhat` / `NO-Safety Vest` are ground-truth negatives. They are ignored
-   at inference, but they let us check whether the geometric rule (person box
-   with no helmet box over the head) agrees with the annotators.
+1. It has all ten classes Vigil consumes: `Person`, `Hardhat`, `Mask`,
+   `Safety Vest`, `Safety Cone`, `machinery`, `vehicle`, plus the explicit
+   negatives `NO-Hardhat`, `NO-Mask` and `NO-Safety Vest`. The notebook's alias
+   table maps every one of them into Vigil's canonical labels (`hardhat → helmet`,
+   `safety vest → vest`, `NO-Hardhat → no_helmet`, `NO-Mask → no_mask`, …).
+2. The `NO-*` classes are ground-truth negatives. They are mapped too, so the
+   rule engine can use explicit negative evidence instead of inferring missing
+   PPE from box geometry alone.
 3. Roboflow layout is what the notebook already discovers and normalises.
 
 Small dataset, so expect modest AP50 — that is fine, the point is to prove the
@@ -93,12 +99,12 @@ Measured on the **validation** split (114 images, 593 boxes). That split also
 drove best-checkpoint selection, so it is an optimistic estimate; the 82-image
 **test** split was never used.
 
-Read **per-class AP50 for `helmet` and `person`**, not just the overall number.
-Helmet (0.903) and vest (0.908) are strong because they are bright, high-contrast
-objects. The weak classes are `vehicle` (0.653), `NO-Mask` (0.673) and
-`NO-Hardhat` (0.740) — rare, small, and visually ambiguous at 640 px. Recall
-(0.766) is the number to watch for a safety system: a missed person is worse than
-a spurious helmet box.
+Read **per-class AP50 for `helmet`, `mask`, `vest` and `person`**, not just the
+overall number. Helmet (0.903), mask (0.924) and vest (0.908) are strong because
+they are high-contrast objects. The weak classes are `vehicle` (0.653),
+`NO-Mask` (0.673) and `NO-Hardhat` (0.740) — rare, small, and visually ambiguous
+at 640 px. Recall (0.766) is the number to watch for a safety system: a missed
+person is worse than a spurious helmet box.
 
 ## 4. Wire it into Vigil
 
@@ -115,20 +121,34 @@ uv run vigil detect path/to/frame.jpg
 uv run vigil analyze data/samples/north-03-hazard.json   # recorded observations, no torch
 ```
 
-`label_map.json` maps the dataset's class names onto the three names the rule
-engine understands. Keys are case-sensitive and must match the model exactly:
+`label_map.json` maps all ten dataset class names onto the canonical names the
+rule engine understands. Keys are case-sensitive and must match the model
+exactly:
 
 ```json
 {
   "Hardhat": "helmet",
+  "Mask": "mask",
+  "NO-Hardhat": "no_helmet",
+  "NO-Mask": "no_mask",
+  "NO-Safety Vest": "no_vest",
   "Person": "person",
-  "Safety Vest": "vest"
+  "Safety Cone": "cone",
+  "Safety Vest": "vest",
+  "machinery": "machinery",
+  "vehicle": "vehicle"
 }
 ```
 
-The `NO-Hardhat` / `NO-Safety Vest` classes are deliberately left unmapped: at
-inference they are ignored, and the geometric rule in `vision/events.py` decides
-whether a person is missing PPE. That keeps one source of truth for the decision.
+The `NO-*` classes stay mapped as `no_helmet`, `no_vest` and `no_mask` so the
+rule engine can weigh explicit negative detections alongside the geometric rule
+in `vision/events.py`. The `cone`, `machinery` and `vehicle` classes feed the
+restricted-zone and pedestrian/plant proximity rules.
+
+If you change the alias table or label map, rerun the notebook's export cell and
+copy `label_map.json` back to `models/`; the existing shipped weights already
+cover all ten classes, so retraining is only needed to improve accuracy or move
+to a new site/dataset.
 
 ## 5. Reproducing this run
 

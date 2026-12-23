@@ -31,6 +31,7 @@ from vigil.agent.tools import build_query
 from vigil.config import Settings
 from vigil.embeddings import HashEmbedder
 from vigil.llm.fake import FakeLLM
+from vigil.policy_rules import SEVERITY_FLOOR as POLICY_SEVERITY_FLOOR
 from vigil.rag.ingest import ingest_files
 from vigil.rag.rerank import LexicalReranker, NoopReranker
 from vigil.rag.retriever import HybridRetriever
@@ -46,13 +47,11 @@ SAMPLE = ROOT / "data" / "samples" / "north-03-hazard.json"
 EXPECTED_CLAUSE = {
     HazardType.PPE_MISSING_HELMET: {"HCS-2.2"},
     HazardType.PPE_MISSING_VEST: {"HCS-2.3"},
+    HazardType.PPE_MISSING_MASK: {"HCS-2.5"},
     HazardType.UNAUTHORIZED_ZONE: {"HCS-3.1", "HCS-3.2"},
     HazardType.PEDESTRIAN_VEHICLE_PROXIMITY: {"HCS-4.1", "TMP-3.1"},
 }
-SEVERITY_FLOOR = {
-    HazardType.UNAUTHORIZED_ZONE: Severity.HIGH,
-    HazardType.PEDESTRIAN_VEHICLE_PROXIMITY: Severity.HIGH,
-}
+SEVERITY_FLOOR = dict(POLICY_SEVERITY_FLOOR)
 ORDER = [Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
 
 

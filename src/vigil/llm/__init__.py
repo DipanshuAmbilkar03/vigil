@@ -22,14 +22,24 @@ def build_llm(settings: Settings | None = None, tier: Tier = "reasoning") -> LLM
             raise LLMError("VIGIL_OPENAI_API_KEY is required when VIGIL_LLM_BACKEND=openai")
         from vigil.llm.openai_client import OpenAIClient
 
-        return OpenAIClient(model=model, api_key=settings.openai_api_key.get_secret_value())
+        return OpenAIClient(
+            model=model,
+            api_key=settings.openai_api_key.get_secret_value(),
+            timeout=settings.llm_timeout_seconds,
+            base_url=settings.openai_base_url,
+        )
 
     if settings.llm_backend == "anthropic":
         if settings.anthropic_api_key is None:
             raise LLMError("VIGIL_ANTHROPIC_API_KEY is required when VIGIL_LLM_BACKEND=anthropic")
         from vigil.llm.anthropic_client import AnthropicClient
 
-        return AnthropicClient(model=model, api_key=settings.anthropic_api_key.get_secret_value())
+        return AnthropicClient(
+            model=model,
+            api_key=settings.anthropic_api_key.get_secret_value(),
+            timeout=settings.llm_timeout_seconds,
+            base_url=settings.anthropic_base_url,
+        )
 
     raise LLMError(f"unknown llm backend: {settings.llm_backend}")
 

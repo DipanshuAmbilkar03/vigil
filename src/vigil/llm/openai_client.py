@@ -10,11 +10,24 @@ from vigil.llm.base import LLMError
 class OpenAIClient:
     """Chat Completions wrapper with native structured outputs."""
 
-    def __init__(self, model: str, api_key: str, timeout: float = 60.0) -> None:
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        timeout: float = 60.0,
+        base_url: str | None = None,
+    ) -> None:
         from openai import OpenAI
 
         self.model = model
-        self._client = OpenAI(api_key=api_key, timeout=timeout, max_retries=0)
+        client_kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "timeout": timeout,
+            "max_retries": 0,
+        }
+        if base_url:
+            client_kwargs["base_url"] = base_url
+        self._client = OpenAI(**client_kwargs)
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=8), reraise=True)
     def complete(
@@ -25,13 +38,21 @@ class OpenAIClient:
         json_schema: dict[str, Any] | None = None,
         temperature: float = 0.0,
         max_tokens: int = 1200,
+        image_data_url: str | None = None,
     ) -> str:
+        user_content: Any = prompt
+        if image_data_url:
+            user_content = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": image_data_url}},
+            ]
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user_content},
+        ]
         kwargs: dict[str, Any] = {
             "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
+            "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
@@ -44,7 +65,10 @@ class OpenAIClient:
             response = self._client.chat.completions.create(**kwargs)
         except Exception as exc:  # provider errors are not all the same type
             raise LLMError(f"openai completion failed: {exc}") from exc
-        content = response.choices[0].message.content
+        choice = response.choices[0]
+        content = choice.message.content
         if not content:
-            raise LLMError("openai returned an empty completion")
+            raise LLMError(
+                f"openai returned an empty completion (finish_reason={choice.finish_reason})"
+            )
         return content

@@ -1,5 +1,13 @@
 {
   "person": "person",
   "hardhat": "helmet",
-  "safety vest": "vest"
+  "hard hat": "helmet",
+  "mask": "mask",
+  "no-hardhat": "no_helmet",
+  "no-mask": "no_mask",
+  "no-safety vest": "no_vest",
+  "safety vest": "vest",
+  "safety cone": "cone",
+  "machinery": "machinery",
+  "vehicle": "vehicle"
 }

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from vigil.agent.service import ComplianceAgent
 from vigil.config import Settings
@@ -15,6 +17,29 @@ from vigil.rag.store import MemoryVectorStore
 
 POLICY_DIR = Path(__file__).resolve().parents[1] / "data" / "policies"
 SAMPLE_FRAME = Path(__file__).resolve().parents[1] / "data" / "samples" / "north-03-hazard.json"
+
+
+def image_bytes(
+    size: tuple[int, int] = (640, 480),
+    *,
+    fmt: str = "JPEG",
+    mode: str = "RGB",
+    color: tuple[int, ...] = (120, 140, 160),
+    exif: Image.Exif | None = None,
+) -> bytes:
+    """Build a small valid image in memory for upload tests."""
+    image = Image.new(mode, size, color)
+    buffer = io.BytesIO()
+    kwargs = {"format": fmt}
+    if exif is not None:
+        kwargs["exif"] = exif
+    image.save(buffer, **kwargs)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def jpeg_bytes() -> bytes:
+    return image_bytes()
 
 
 @pytest.fixture
@@ -76,7 +101,14 @@ class ScriptedLLM:
         self.calls: list[str] = []
 
     def complete(
-        self, *, system: str, prompt: str, json_schema=None, temperature=0.0, max_tokens=1200
+        self,
+        *,
+        system: str,
+        prompt: str,
+        json_schema=None,
+        temperature=0.0,
+        max_tokens=1200,
+        image_data_url=None,
     ) -> str:
         import json
 
