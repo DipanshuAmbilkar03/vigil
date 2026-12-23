@@ -949,9 +949,9 @@ function setSidebarCollapsed(collapsed) {
 
 const VIEWS = ["analyze", "reports", "policies"];
 const VIEW_TITLES = {
-  analyze: "Vigil — Frame check",
-  reports: "Vigil — Incidents",
-  policies: "Vigil — Policy library",
+  analyze: "ClearCite — Frame check",
+  reports: "ClearCite — Incidents",
+  policies: "ClearCite — Policy library",
 };
 
 function readView() {
@@ -2647,7 +2647,7 @@ function reportMarkdown(report) {
 function sessionMarkdown() {
   const frames = framesWithResults();
   const lines = [
-    "# Vigil analysis session",
+    "# ClearCite analysis session",
     "",
     `Generated: ${formatTimestamp(new Date().toISOString())}`,
     `Frames: ${frames.length}`,
@@ -3392,7 +3392,7 @@ async function ingestPolicies(event) {
 
 function reportsMarkdown(reports) {
   const lines = [
-    "# Vigil incident log",
+    "# ClearCite incident log",
     "",
     `Generated: ${formatTimestamp(new Date().toISOString())}`,
     `Reports: ${reports.length}`,
@@ -3411,13 +3411,13 @@ function exportLog(format) {
   }
   if (format === "json") {
     downloadFile(
-      `vigil-incidents-${dateSlug()}.json`,
+      `clearcite-incidents-${dateSlug()}.json`,
       JSON.stringify(reports, null, 2),
       "application/json",
     );
   } else {
     downloadFile(
-      `vigil-incidents-${dateSlug()}.md`,
+      `clearcite-incidents-${dateSlug()}.md`,
       reportsMarkdown(reports),
       "text/markdown",
     );
@@ -3736,7 +3736,7 @@ function wireAnalyze() {
   $("export-session").addEventListener("click", () => {
     if (!framesWithResults().length) return;
     downloadFile(
-      `vigil-session-${dateSlug()}.md`,
+      `clearcite-session-${dateSlug()}.md`,
       sessionMarkdown(),
       "text/markdown",
     );

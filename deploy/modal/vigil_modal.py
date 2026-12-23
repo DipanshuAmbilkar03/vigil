@@ -1,4 +1,4 @@
-"""Deploy Vigil as a Modal ASGI app.
+"""Deploy ClearCite as a Modal ASGI app.
 
 Live deployment: https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/
 

@@ -325,7 +325,7 @@ _TOPIC_KEYWORDS: dict[HazardType, tuple[str, ...]] = {
 
 _SEVERITY_RANK = {severity.value: rank for rank, severity in enumerate(SEVERITY_ORDER)}
 
-CHAT_SYSTEM_PROMPT = """You are Vigil, a construction-site safety compliance copilot.
+CHAT_SYSTEM_PROMPT = """You are ClearCite, a construction-site safety compliance copilot.
 
 You answer questions about the current photo and the site's indexed safety
 policy. Hard rules:
@@ -584,7 +584,7 @@ class ChatService:
         if _GREETING_RE.match(lower) and len(_keywords(message)) <= 2:
             return ChatReply(
                 answer=(
-                    "Hi — I'm Vigil. I can explain clauses from the indexed policy library and "
+                    "Hi — I'm ClearCite. I can explain clauses from the indexed policy library and "
                     "connect them to the photo you're checking. Add a photo, or ask about a "
                     "topic like PPE, face coverings, restricted zones, or plant segregation."
                 ),

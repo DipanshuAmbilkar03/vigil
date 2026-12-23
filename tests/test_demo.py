@@ -18,7 +18,8 @@ def test_app_page_is_served(client: TestClient) -> None:
     page = client.get("/app/")
     assert page.status_code == 200
     assert page.headers["content-type"].startswith("text/html")
-    assert "Vigil" in page.text
+    assert "ClearCite" in page.text
+    assert "Vigil" not in page.text
     assert "Add a site photo" in page.text
     assert "Policy library" in page.text
     assert 'id="upload"' in page.text

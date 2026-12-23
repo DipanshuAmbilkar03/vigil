@@ -26,7 +26,7 @@ SYNTHETIC_NOTICE = (
     "The bundled Meridian Construction manual and traffic plan are a synthetic "
     "demonstration corpus — not statutory text and not a substitute for 29 CFR "
     "or local regulations. Ingest your own controlled documents before "
-    "relying on Vigil for compliance decisions."
+    "relying on ClearCite for compliance decisions."
 )
 
 

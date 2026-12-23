@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------------ */
-/* Vigil — safety compliance console                                         */
+/* ClearCite — safety compliance console                                         */
 /* A black, dark-by-default workspace with hairline graph-paper framing,     */
 /* monochrome controls, and readable regulation cards.                       */
 /* ------------------------------------------------------------------------ */
@@ -3832,7 +3832,7 @@ dialog.dialog::backdrop {
 }
 
 /* ======================================================================== */
-/* v2 — dark workspace (ChatGPT-style layout, Vigil content)                 */
+/* v2 — dark workspace (ChatGPT-style layout, ClearCite content)                 */
 /* Graphite dark canvas by default, with selectable dark base palettes.      */
 /* ======================================================================== */
 

@@ -1,6 +1,6 @@
 # Product, flaws, and scale plan
 
-This is the honest operator's view of Vigil after the production v1 slice:
+This is the honest operator's view of ClearCite after the production v1 slice:
 what it is useful for today, who pays for it, what is still broken, and how to
 grow it without pretending a demo is an enterprise platform.
 

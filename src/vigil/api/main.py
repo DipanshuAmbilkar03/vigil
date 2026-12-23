@@ -122,7 +122,7 @@ def create_app(
     # deployment. Local and test environments still get /docs.
     docs_enabled = settings.env != "prod"
     app = FastAPI(
-        title="Vigil",
+        title="ClearCite",
         description="Vision-grounded safety compliance copilot",
         version=__version__,
         docs_url="/docs" if docs_enabled else None,

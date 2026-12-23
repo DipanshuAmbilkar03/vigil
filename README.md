@@ -1,4 +1,4 @@
-# Vigil
+# ClearCite
 
 **Vision-grounded safety compliance copilot.** Turns site photos into
 policy-cited incident drafts in seconds.
@@ -32,7 +32,7 @@ useful than no tool at all, because it cannot be checked.
 
 ## Approach
 
-Vigil separates three jobs so each one can be verified independently:
+ClearCite separates three jobs so each one can be verified independently:
 
 | Stage | Responsibility | Failure mode it prevents |
 |---|---|---|
@@ -45,7 +45,7 @@ retrieved clause **and** its quote appears verbatim in that clause.
 
 ## System design
 
-Vigil is a FastAPI service around three domain services: perception,
+ClearCite is a FastAPI service around three domain services: perception,
 grounded reasoning, and deterministic policy enforcement. The local and
 production profiles differ only in their adapters.
 
@@ -221,12 +221,14 @@ reviews, and chat.
 <details>
 <summary><strong>Legacy UI (pre-redesign, preserved for comparison)</strong></summary>
 
-The original side-by-side console is archived at
+The original side-by-side console — from before the ClearCite rebrand and
+workspace redesign — is archived at
 [`docs/screenshots/legacy-console.png`](docs/screenshots/legacy-console.png).
 It predates the single-column workspace, pinned composer, clickable report
-disclosure, and Graphite palette system.
+disclosure, and Graphite palette system, and still shows the earlier Vigil
+wordmark.
 
-![Legacy Vigil console with a side-by-side report and chat layout](docs/screenshots/legacy-console.png)
+![Legacy console from the original Vigil UI with a side-by-side report and chat layout](docs/screenshots/legacy-console.png)
 
 </details>
 
@@ -493,7 +495,7 @@ is rate-limited per client.
 
 The fine-tuned checkpoint is **YOLO11s**, trained for 60 epochs at 640 px on the
 [Roboflow Construction Site Safety](https://universe.roboflow.com/roboflow-universe-projects/construction-site-safety)
-dataset (2,801 images, 10 classes, CC BY 4.0). All ten classes map into Vigil's
+dataset (2,801 images, 10 classes, CC BY 4.0). All ten classes map into ClearCite's
 canonical set — `Hardhat → helmet`, `Mask → mask`, `Safety Vest → vest`,
 `Person → person`, `Safety Cone → cone`, `machinery → machinery`,
 `vehicle → vehicle`, and the explicit negatives `NO-Hardhat → no_helmet`,
@@ -639,7 +641,7 @@ severity assessment, audit trail, human review.
 
 **Out:** live or recorded video tracking, live multi-camera ingest, identity
 recognition (deliberately excluded on privacy grounds), model training from
-scratch, legal advice. Vigil assists a reviewer; it does not replace sign-off.
+scratch, legal advice. ClearCite assists a reviewer; it does not replace sign-off.
 
 The bundled policy corpus is **synthetic** (`HCS-*`, `TMP-*`). It is shaped like
 a real manual so the retrieval behaviour is representative. Point the ingester

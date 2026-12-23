@@ -1,1 +1,1 @@
-"""Vigil test suite."""
+"""ClearCite test suite."""

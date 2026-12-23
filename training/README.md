@@ -4,7 +4,7 @@ The reasoning stack (retrieval, grounding, severity) is fully evaluated, and the
 detector is fine-tuned and measured across all ten dataset classes: **mAP50
 0.826**, helmet AP50 **0.903**, mask AP50 **0.924**, vest AP50 **0.908**,
 person AP50 **0.839** (YOLO11s, 60 epochs, 640 px, one Kaggle T4). All ten
-classes are mapped into Vigil's canonical labels, so the shipped weights and
+classes are mapped into ClearCite's canonical labels, so the shipped weights and
 `models/label_map.json` already exercise helmet, vest, face-covering, zone,
 cone, machinery and vehicle rules with no retraining required.
 
@@ -14,7 +14,7 @@ the run's artifacts. The notebook exports:
 | Artifact | Purpose |
 |---|---|
 | `vigil-ppe-yolo11s.pt` | weights → `VIGIL_YOLO_MODEL` |
-| `label_map.json` | dataset class names → Vigil canonical labels → `VIGIL_YOLO_LABEL_MAP` |
+| `label_map.json` | dataset class names → ClearCite canonical labels → `VIGIL_YOLO_LABEL_MAP` |
 | `vigil_metrics.json` | overall + per-class AP50, for the README table |
 
 ## 1. Dataset
@@ -32,10 +32,10 @@ attached directly from Kaggle Datasets.
 
 It is the right fit for three reasons:
 
-1. It has all ten classes Vigil consumes: `Person`, `Hardhat`, `Mask`,
+1. It has all ten classes ClearCite consumes: `Person`, `Hardhat`, `Mask`,
    `Safety Vest`, `Safety Cone`, `machinery`, `vehicle`, plus the explicit
    negatives `NO-Hardhat`, `NO-Mask` and `NO-Safety Vest`. The notebook's alias
-   table maps every one of them into Vigil's canonical labels (`hardhat → helmet`,
+   table maps every one of them into ClearCite's canonical labels (`hardhat → helmet`,
    `safety vest → vest`, `NO-Hardhat → no_helmet`, `NO-Mask → no_mask`, …).
 2. The `NO-*` classes are ground-truth negatives. They are mapped too, so the
    rule engine can use explicit negative evidence instead of inferring missing
@@ -106,7 +106,7 @@ they are high-contrast objects. The weak classes are `vehicle` (0.653),
 at 640 px. Recall (0.766) is the number to watch for a safety system: a missed
 person is worse than a spurious helmet box.
 
-## 4. Wire it into Vigil
+## 4. Wire it into ClearCite
 
 ```bash
 mkdir -p models

@@ -4,7 +4,7 @@ Copy the bullets, keep the numbers, and be ready to defend each one.
 
 ## Resume entry
 
-**Vigil — Vision-Grounded Safety Compliance Copilot**
+**ClearCite — Vision-Grounded Safety Compliance Copilot**
 AI/ML Engineer — Solo Project · Dec 2026 – Present
 [Live demo](https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/) ·
 [Source](https://github.com/DipanshuAmbilkar03/vigil)

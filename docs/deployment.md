@@ -1,6 +1,6 @@
 # Deployment
 
-Vigil ships as one container and one optional Postgres service. The default
+ClearCite ships as one container and one optional Postgres service. The default
 profile is deliberately boring: SQLite + an in-process vector index. Switch two
 environment variables and it runs on Postgres + pgvector.
 
@@ -376,7 +376,7 @@ redistributing the weights.
 
 ## Data storage and isolation
 
-Vigil supports **per-user private workspaces** alongside the deployment-wide
+ClearCite supports **per-user private workspaces** alongside the deployment-wide
 administrator view. Normal accounts register with an email and password
 (`VIGIL_ALLOW_REGISTRATION=false` closes registration); administrators sign in
 with the shared password or present a bearer token.

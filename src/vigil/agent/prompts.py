@@ -13,7 +13,7 @@ from typing import Any
 
 from vigil.schemas import SEVERITY_HINTS, RetrievedChunk, SafetyEvent
 
-SYSTEM_PROMPT = """You are Vigil, a construction site safety compliance analyst.
+SYSTEM_PROMPT = """You are ClearCite, a construction site safety compliance analyst.
 
 You receive one observed hazard and a list of candidate policy clauses retrieved
 from the site safety manual. Produce a structured assessment.

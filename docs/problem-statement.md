@@ -4,7 +4,7 @@
 
 Construction sites run 24/7 CCTV and review almost none of it, so safety
 violations are found weeks late and the reports that do get written are
-inconsistent and cite regulations from memory. Vigil turns raw footage into
+inconsistent and cite regulations from memory. ClearCite turns raw footage into
 policy-cited incident drafts in seconds.
 
 ## Context
@@ -60,7 +60,7 @@ Separate the jobs so each can be verified:
 ## Out of scope
 
 Live multi-camera ingest at scale, identity recognition (excluded on privacy
-grounds), training a detector from scratch, legal advice. Vigil assists a human
+grounds), training a detector from scratch, legal advice. ClearCite assists a human
 reviewer; it does not replace sign-off.
 
 ## Current status

@@ -1,4 +1,4 @@
-# Model card — Vigil PPE detector
+# Model card — ClearCite PPE detector
 
 ## Model details
 
@@ -11,7 +11,7 @@
 | Trained | December 2026, Kaggle notebook `training/kaggle_ppe_finetune.ipynb` |
 | Code license | MIT (repository); weights inherit the dataset's CC BY 4.0 attribution |
 
-Vigil consumes all ten classes through `models/label_map.json`:
+ClearCite consumes all ten classes through `models/label_map.json`:
 `Hardhat → helmet`, `Mask → mask`, `Safety Vest → vest`, `Person → person`,
 `Safety Cone → cone`, `machinery → machinery`, `vehicle → vehicle`, and the
 explicit negatives `NO-Hardhat → no_helmet`, `NO-Mask → no_mask`,

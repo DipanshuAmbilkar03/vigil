@@ -2,7 +2,7 @@
 
 **Document owner:** HSE Manager · **Revision:** v3.2 · **Status:** controlled copy
 
-> This is a synthetic corpus written for the Vigil demo. Clause identifiers
+> This is a synthetic corpus written for the ClearCite demo. Clause identifiers
 > follow the manual's own numbering (`HCS-x.y`) and deliberately do not
 > reproduce 29 CFR text. Point the ingester at the real public-domain OSHA
 > corpus for a production deployment.
