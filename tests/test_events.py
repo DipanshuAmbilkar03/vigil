@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from vigil.schemas import FrameObservations, HazardType
 from vigil.vision.detector import load_observations
 from vigil.vision.events import generate_events, is_restricted_zone
@@ -126,6 +128,8 @@ def test_hat_alone_counts_as_head_protection() -> None:
 
 def test_label_map_covers_all_ten_model_classes() -> None:
     path = Path(__file__).resolve().parents[1] / "models" / "label_map.json"
+    if not path.exists():
+        pytest.skip("model artifacts are not committed; fetch the release artifacts first")
     mapping = json.loads(path.read_text(encoding="utf-8"))
     assert set(mapping) == {
         "Hardhat",
