@@ -152,7 +152,7 @@ on-prem, and 24/7 CCTV requirements. They will stall a small team for a year.
 - **Security/compliance:** no CSRF token beyond SameSite+origin checks, no
   secrets rotation workflow, no customer data deletion/export endpoint, no DPIA,
   SOC 2, ISO 27001, or penetration test. CSP still allows `'unsafe-inline'`.
-- **Test gaps:** strong unit/API suite (177 tests) and contract tests for image
+- **Test gaps:** strong unit/API suite (201 tests) and contract tests for image
   input and LLM providers, but no automated browser E2E, load/soak test,
   side-by-side provider eval in CI, or fuzzing on uploads. Frontend coverage is
   mostly static assertions.

@@ -38,7 +38,7 @@ Docker, Modal, GitHub Actions
   limits, health/readiness probes, SQLAlchemy audit trail, Docker Compose with
   Postgres + pgvector, and a GHCR release workflow that builds, smoke-tests, and
   publishes the container. Both SQLite/memory and Postgres/pgvector profiles run
-  in CI; **177 tests**, clean `ruff`/`mypy`.
+  in CI; **201 tests**, clean `ruff`/`mypy`.
 - Built an end-to-end grounded policy chat: a composer pinned below the
   scrollable photo report answers rules/regulation questions with the active
   photo's findings as context and renders verified clause citation cards. Model replies are validated against
@@ -61,7 +61,7 @@ Docker, Modal, GitHub Actions
   OpenAI/Anthropic + pgvector through environment variables.
 - Deployed the demo publicly on Modal's free Starter credits: a scale-to-zero,
   single-container ASGI app with a persistent Volume for SQLite and the policy
-  index. Verified the full loop on the public URL — 7 detections → 3 grounded
+  index. Verified the full loop on the public URL — 7 detections → 4 grounded
   reports → review — and confirmed reports and reviews reload unchanged after a
   forced container stop.
 
@@ -111,7 +111,7 @@ claiming production readiness.
 | MRR | 0.94 (0.91 without) |
 | Grounding / citation accuracy | 1.00 / 1.00 |
 | Severity-floor violations | 0 |
-| Tests | 177 |
+| Tests | 201 |
 | Policy corpus | 24 clauses, 5 hazards, synthetic demo corpus |
 | Dataset | 2,801 images, 10 classes, CC BY 4.0 |
 

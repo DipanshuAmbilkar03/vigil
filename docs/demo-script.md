@@ -44,7 +44,7 @@ a missing step.
 | 0:34–0:44 | Pinned chat composer: ask "What is happening in this photo?", then "What should I do first?" and "What about the face covering?" | "The composer stays at the bottom while the photo and report scroll above it, and answers open in a panel just above the input. It can answer photo questions from the active frame and rules questions from the indexed policy with verified clause cards you can expand. Unknown clauses are refused, and the model key stays on the server — the browser only calls the same-origin chat endpoint." |
 | 0:44–0:52 | Click "Open incident", show filters, open a report | "Every finding is persisted with its evidence. The log filters by severity, hazard, or review state. Review is one level: approve or reject closes the finding; escalate hands it to a higher-level reviewer. Only escalations stay in the queue." |
 | 0:52–0:58 | Policy library: full library, search, toggle match scores, open Add policies | "Policies in the sidebar jump straight to a document; the policy library opens on every clause grouped by document, with owner, revision, full text, hazard tags and a synthetic-corpus notice. Search the same retrieval layer and toggle BM25 and vector scores; signed-in admins add policies from the admin dialog or the library header, and new clauses become citable without a redeploy." |
-| 0:58–1:00 | Back to Frame check, then terminal `uv run pytest -q` | "177 tests, with retrieval recall@1 0.87 with the reranker, grounding 1.00, and zero severity-floor violations. Next is tracking, so one worker missing a helmet is one event, not one per frame." |
+| 0:58–1:00 | Back to Frame check, then terminal `uv run pytest -q` | "201 tests, with retrieval recall@1 0.87 with the reranker, grounding 1.00, and zero severity-floor violations. Next is tracking, so one worker missing a helmet is one event, not one per frame." |
 
 ## Numbers to keep straight
 
@@ -55,7 +55,7 @@ a missing step.
 | Person AP50 | 0.839 | same |
 | Retrieval recall@1 | 0.87 | `evals/` with the lexical reranker |
 | Grounding rate | 1.00 | `evals/` |
-| Tests | 169 | `uv run pytest -q` |
+| Tests | 201 | `uv run pytest -q` |
 
 ## Do not say
 

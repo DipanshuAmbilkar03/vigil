@@ -195,6 +195,41 @@ offers **Sign in** and **Create account** tabs for normal email/password
 accounts; each account has a private workspace for its own photos, findings,
 reviews, and chat.
 
+### Current UI
+
+| Home canvas | Photo + report workspace |
+|---|---|
+| ![Home canvas with centered headline, three photo actions, and a pill-shaped policy composer on the Graphite palette](docs/screenshots/home.png) | ![Single-column workspace with the site photo above a clickable Report row and the policy composer pinned at the bottom](docs/screenshots/workspace.png) |
+| Centered headline, three photo actions, and a pill-shaped policy composer. | The photo scrolls above a clickable **Report** row, while the composer stays pinned at the bottom. |
+
+| Report disclosure | Grounded policy chat |
+|---|---|
+| ![Expanded report finding showing required actions, rule-check rows, and the top of a verified HCS-2.2 policy basis card](docs/screenshots/report.png) | ![Policy chat reply about the face-covering finding with a verified HCS-2.5 citation card above the pinned composer](docs/screenshots/chat.png) |
+| Findings expand into required actions, five rule checks, and verified policy cards without moving the composer. | Chat turns open in a scrollable panel above the composer, with grounded answers and verified citation cards. |
+
+| Settings and dark palettes | Light mode |
+|---|---|
+| ![Settings dialog listing Graphite, Midnight Navy, Deep Pine, Warm Espresso, and Black palettes plus the Light mode switch](docs/screenshots/settings.png) | ![Light mode workspace showing the expanded report, rule checks, and pinned composer on the bright paper theme](docs/screenshots/light.png) |
+| Five dark palettes — Graphite (default), Midnight Navy, Deep Pine, Warm Espresso, and Black — plus Light mode. | Light mode keeps the same workspace layout and returns to the saved dark palette when toggled back. |
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" width="300" alt="Mobile workspace: the site photo above a grounded chat reply with the composer pinned to the bottom" />
+  <br />
+  <sub>Mobile drawer layout with the chat panel and composer staying reachable.</sub>
+</p>
+
+<details>
+<summary><strong>Legacy UI (pre-redesign, preserved for comparison)</strong></summary>
+
+The original side-by-side console is archived at
+[`docs/screenshots/legacy-console.png`](docs/screenshots/legacy-console.png).
+It predates the single-column workspace, pinned composer, clickable report
+disclosure, and Graphite palette system.
+
+![Legacy Vigil console with a side-by-side report and chat layout](docs/screenshots/legacy-console.png)
+
+</details>
+
 No image handy? Click **Use sample**, or open
 **<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
 
@@ -235,8 +270,6 @@ No image handy? Click **Use sample**, or open
   hybrid retrieval layer directly, toggle the BM25/vector scores, and use
   **Add policies** to ingest new `.md`, `.txt`, or `.pdf` policies. New clauses
   become citable immediately.
-
-![Vigil console: a site frame with PPE detections overlaid above a clickable report, with a pinned chat composer at the bottom answering rules questions from the photo's findings with verified clause citation cards](docs/demo.png)
 
 That is the whole loop in one console: pixels → boxes → relational rules →
 retrieval → severity floor → verified citations → policy chat → human review.
@@ -562,8 +595,9 @@ Both are covered by tests and both are visible in the eval output.
 free container makes no model-provider call, so report prose comes from the
 deterministic responder; detection, retrieval, citation verification, severity
 rules, and human review all run for real. Detection on the sample image yields
-7 boxes and 3 grounded reports, and both the reports and reviews survive a
-container restart.
+7 detections and 4 grounded reports (one high-severity helmet finding, one
+medium face-covering finding, and two medium vest findings), and both the
+reports and reviews survive a container restart.
 
 One container and one optional Postgres service. The default profile is SQLite +
 an in-process vector index; two environment variables switch it to Postgres +
