@@ -178,10 +178,13 @@ with no CDN. The workspace is a Graphite dark canvas with a darker quiet
 sidebar — wordmark, search, **New image**, view navigation, policies and recent
 checks and a profile row — and a rounded composer. Before a photo is loaded,
 the canvas shows a centered headline, three photo actions (upload, site camera,
-sample frame), and a rounded pill-shaped chat composer; a frame opens a flat
-two-column workspace with the photo and findings on the left and the grounded
-chat on the right. The sidebar collapses on desktop, becomes a drawer on
-mobile, and holds **Settings** and the optional light-theme toggle. Settings
+sample frame), and a rounded pill-shaped chat composer; a frame opens a
+single-column workspace where the photo scrolls first with a clickable report
+row below it that expands into the findings and evidence, while the chat
+composer stays pinned at the bottom like a chat app. Chat turns open in a
+scrollable panel directly above that composer without moving the input. The
+sidebar collapses on desktop, becomes a drawer on mobile, and holds
+**Settings** and the optional light-theme toggle. Settings
 exposes five dark palettes — Graphite (default), Midnight Navy, Deep Pine, Warm
 Espresso, and the original Black — plus Light mode; both choices persist in the
 browser. **New image** clears the active check and chat into a
@@ -196,19 +199,24 @@ No image handy? Click **Use sample**, or open
 **<http://localhost:8000/app/?sample=1>** to run the bundled frame on load.
 
 - **Frame check.** Drop one or more photos, watch the queue, and inspect
-  detections overlaid on the image. A session summary states what needs
+  detections overlaid on the image. After upload the photo appears first, with
+  a clickable **Report** row below it; clicking the row reveals the report.
+  A session summary states what needs
   attention first; each finding shows severity, a plain-language observation,
   and whether the grounding check passed. Required actions, rule checks
   (citation resolution, verbatim quote, clause applicability, severity floor,
   human review), and readable policy cards — full clause text, document
   metadata, verbatim quote, verification badges — sit behind one **Evidence &
-  next steps** expander. Sessions export to Markdown. The photo stays pinned
-  beside the findings on desktop.
-- **Policy chat.** A grounded chat column answers both photo questions ("What
+  next steps** expander. Sessions export to Markdown. The photo stays above
+  the report on desktop and mobile.
+- **Policy chat.** With a photo loaded, the grounded chat composer is pinned at
+  the bottom of the workspace while the photo and report scroll above it. It
+  answers both photo questions ("What
   is happening in this photo?" / "What should I do first?") and rules and
   regulations questions. On the home canvas it answers from the indexed policy
-  library under the centered headline; once a photo is loaded it sits beside the
-  active photo and uses the photo plus that frame's findings as context. Replies
+  library under the centered headline; in the workspace it uses the active
+  photo plus that frame's findings as context, and chat turns open in a
+  scrollable panel just above the pinned composer. Replies
   render as chat text with verified citation cards (quoted clause, full text,
   document metadata, **Verified**, **Verbatim quote**, **Applicable clause**),
   starter questions before the first turn, and clickable follow-ups after each
@@ -228,7 +236,7 @@ No image handy? Click **Use sample**, or open
   **Add policies** to ingest new `.md`, `.txt`, or `.pdf` policies. New clauses
   become citable immediately.
 
-![Vigil console: a site frame with PPE detections overlaid beside the grounded policy chat, which answers rules questions from the photo's findings with verified clause citation cards](docs/demo.png)
+![Vigil console: a site frame with PPE detections overlaid above a clickable report, with a pinned chat composer at the bottom answering rules questions from the photo's findings with verified clause citation cards](docs/demo.png)
 
 That is the whole loop in one console: pixels → boxes → relational rules →
 retrieval → severity floor → verified citations → policy chat → human review.

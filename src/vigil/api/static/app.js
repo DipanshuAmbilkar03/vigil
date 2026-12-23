@@ -1482,6 +1482,56 @@ function renderSessionSummary(reports, done) {
   }
 }
 
+function setReportOpen(open) {
+  const toggle = $("report-toggle");
+  const body = $("report-body");
+  if (!toggle || !body) return;
+  body.hidden = !open;
+  toggle.classList.toggle("is-open", open);
+  toggle.setAttribute("aria-expanded", String(open));
+  const label = $("report-reveal-label");
+  if (label) label.textContent = open ? "Hide report" : "Show report";
+}
+
+function renderReportReveal(reports, done, scoped) {
+  const node = $("report-reveal-summary");
+  if (!node) return;
+  const frames = state.session.frames;
+  const active = activeFrame();
+  const running = frames.find((frame) => frame.status === "running");
+  const queued = frames.filter((frame) => frame.status === "queued");
+  let text = "Findings appear here after a photo is checked.";
+
+  if (frames.length) {
+    if (running) {
+      text = `Checking ${running.name}…`;
+    } else if (queued.length && !done.length) {
+      text = `${plural(queued.length, "photo")} queued`;
+    } else if (!reports.length) {
+      if (active?.status === "error") {
+        text = "This photo could not be analyzed.";
+      } else if (!done.length) {
+        text = "Analyzing the photo…";
+      } else if (!scoped.length && frames.length > 1) {
+        text = "No findings for the current photo.";
+      } else {
+        text = "No hazards found. Every applicable rule passed.";
+      }
+    } else {
+      const counts = severitySummary(reports);
+      const bits = [plural(reports.length, "finding")];
+      for (const severity of ["critical", "high", "medium", "low"]) {
+        if (counts[severity]) bits.push(`${counts[severity]} ${severity}`);
+      }
+      const pending = reports.filter((report) => report.needs_human_review).length;
+      if (pending) bits.push(`${pending} need${pending === 1 ? "s" : ""} review`);
+      if (done.some((frame) => frame.result?.saved === false)) bits.push("preview only");
+      text = bits.join(" · ");
+    }
+  }
+  node.textContent = text;
+}
+
 function renderSessionReports() {
   renderChatContext();
   const container = $("reports");
@@ -1499,6 +1549,7 @@ function renderSessionReports() {
   exportButton.disabled = done.length === 0;
   summary.textContent = frames.length > 1 ? `${done.length}/${frames.length} photos` : "";
 
+  renderReportReveal(reports, done, scoped);
   renderSessionSummary(reports, done);
   container.replaceChildren();
 
@@ -2185,6 +2236,7 @@ function renderChat({ scroll = false } = {}) {
   container.replaceChildren();
   container.classList.toggle("is-empty", empty);
   container.classList.toggle("is-hero", empty && !hasFrames);
+  $("policy-chat")?.classList.toggle("has-conversation", !empty);
   if (empty) {
     if (!hasFrames) container.append(chatHeroElement());
     else container.append(chatMessageElement({ role: "assistant", welcome: true, content: CHAT_WELCOME }));
@@ -2515,6 +2567,7 @@ function clearSession() {
   $("drop").hidden = false;
   $("file").value = "";
   $("scope-toggle").hidden = true;
+  setReportOpen(false);
   refreshAnalyze();
   renderSessionReports();
 }
@@ -3673,6 +3726,9 @@ function wireAnalyze() {
   $("dropzone-pick")?.addEventListener("click", () => input.click());
   $("add-frames")?.addEventListener("click", () => input.click());
   $("clear-session").addEventListener("click", clearSession);
+  $("report-toggle").addEventListener("click", () => {
+    setReportOpen($("report-body").hidden);
+  });
   $("scope-toggle").addEventListener("click", () => {
     state.session.showAll = !state.session.showAll;
     renderSessionReports();

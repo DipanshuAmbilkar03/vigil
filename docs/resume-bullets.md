@@ -39,9 +39,9 @@ Docker, Modal, GitHub Actions
   Postgres + pgvector, and a GHCR release workflow that builds, smoke-tests, and
   publishes the container. Both SQLite/memory and Postgres/pgvector profiles run
   in CI; **177 tests**, clean `ruff`/`mypy`.
-- Built an end-to-end grounded policy chat: a chat sidebar answers
-  rules/regulation questions with the active photo's findings as context and
-  renders verified clause citation cards. Model replies are validated against
+- Built an end-to-end grounded policy chat: a composer pinned below the
+  scrollable photo report answers rules/regulation questions with the active
+  photo's findings as context and renders verified clause citation cards. Model replies are validated against
   retrieved clauses and quotes, with a deterministic local fallback on unknown
   citations or provider failure; the browser only calls a rate-limited
   same-origin `/chat` endpoint so provider API keys stay server-side, with

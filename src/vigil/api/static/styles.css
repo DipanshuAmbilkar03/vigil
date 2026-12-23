@@ -969,10 +969,10 @@ textarea {
 /* ------------------------------------------------------------------------ */
 
 .analyze-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(380px, 420px);
+  display: flex;
+  flex-direction: column;
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .analyze-main {
@@ -988,7 +988,7 @@ textarea {
   min-width: 0;
 }
 
-/* Policy chat sidebar ----------------------------------------------------- */
+/* Policy chat ------------------------------------------------------------- */
 
 .chat-card {
   position: sticky;
@@ -1805,6 +1805,7 @@ textarea {
 }
 
 .analysis-progress {
+  display: block;
   flex: 0 0 74px;
   height: 4px;
   border-radius: 99px;
@@ -3593,10 +3594,6 @@ dialog.dialog::backdrop {
 /* ------------------------------------------------------------------------ */
 
 @media (max-width: 1180px) {
-  .analyze-grid {
-    grid-template-columns: 1fr;
-  }
-
   .chat-card {
     position: static;
     height: auto;
@@ -4674,70 +4671,151 @@ textarea {
   font-size: 14.5px;
 }
 
-/* Workspace: photo/findings left, grounded chat right */
+/* Workspace: photo and report scroll above a pinned chat composer */
+
+.view-analyze.is-workspace {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.view-analyze.is-workspace .analyze-head {
+  flex-shrink: 0;
+}
 
 .view-analyze.is-workspace .analyze-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(380px, 420px);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  max-width: none;
   height: auto;
   min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .view-analyze.is-workspace .analyze-main {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 16px;
   min-height: 0;
-  padding: 20px 24px 56px;
+  padding: 20px 24px 32px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 .view-analyze.is-workspace .chat-card {
-  height: 100%;
+  position: relative;
+  top: auto;
+  z-index: 20;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  height: auto;
   min-height: 0;
-  border-left: 1px solid var(--line);
+  max-height: min(72dvh, 640px);
+  padding: 8px 24px 16px;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
   background: var(--bg);
+  box-shadow: none;
+}
+
+.view-analyze.is-workspace .chat-card > * {
+  width: 100%;
+  max-width: 780px;
 }
 
 .view-analyze.is-workspace .chat-head {
+  display: none;
   flex-shrink: 0;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--line);
+  justify-content: flex-end;
+  padding: 0 4px 4px;
+  border: 0;
   background: transparent;
 }
 
-.view-analyze.is-workspace .chat-title-row h2 {
-  font-size: 15px;
-  font-weight: 600;
+.view-analyze.is-workspace .chat-card.has-conversation .chat-head {
+  display: flex;
 }
 
-.view-analyze.is-workspace .chat-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface-2);
-  color: var(--ink);
+.view-analyze.is-workspace .chat-title-row {
+  display: none;
+}
+
+.view-analyze.is-workspace .chat-head #chat-clear {
+  color: var(--muted);
+  font-size: 11.5px;
 }
 
 .view-analyze.is-workspace .chat-context {
-  flex-shrink: 0;
-  padding: 9px 18px;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
+  display: none;
 }
 
 .view-analyze.is-workspace .chat-scroll {
-  flex: 1 1 auto;
-  padding: 16px 18px 10px;
+  display: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(34dvh, 320px);
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.view-analyze.is-workspace .chat-card.has-conversation {
+  border-top: 1px solid var(--line);
+}
+
+.view-analyze.is-workspace .chat-card.has-conversation .chat-scroll {
+  display: flex;
 }
 
 .view-analyze.is-workspace .chat-compose-wrap {
-  padding: 0 14px 10px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 0;
+  width: 100%;
+  padding: 0;
+}
+
+.view-analyze.is-workspace .chat-composer {
+  margin: 0;
+}
+
+.view-analyze.is-workspace .chat-suggestions {
+  order: -1;
+  justify-content: center;
+  margin: 0 0 10px;
+  padding: 0 4px;
 }
 
 .view-analyze.is-workspace .frame-card,
 .view-analyze.is-workspace .results-card {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 912px;
+  margin-right: auto;
+  margin-left: auto;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -4751,12 +4829,150 @@ textarea {
 }
 
 .view-analyze.is-workspace .canvas-wrap {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
   border-radius: 12px;
   border-color: var(--line);
 }
 
 .view-analyze.is-workspace #preview {
-  max-height: 440px;
+  width: auto;
+  max-width: 100%;
+  max-height: min(420px, 40dvh);
+}
+
+/* Report reveal ----------------------------------------------------------- */
+
+.results-card .report-reveal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin: 0;
+  padding: 15px 18px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.results-card .report-reveal:hover {
+  background: var(--surface-2);
+}
+
+.results-card .report-reveal:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+
+.report-reveal-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.report-reveal-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.report-reveal-mark .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
+}
+
+.report-reveal-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.report-reveal-heading-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-reveal-title {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.report-reveal-summary {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.report-reveal-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.report-reveal-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.report-reveal:hover .report-reveal-action {
+  border-color: var(--muted);
+  color: var(--ink);
+}
+
+.report-reveal-action .icon {
+  width: 15px;
+  height: 15px;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.report-reveal.is-open .report-reveal-action .icon {
+  transform: rotate(90deg);
+}
+
+.report-body {
+  border-top: 1px solid var(--line);
+}
+
+.report-body > #scope-toggle {
+  margin-bottom: 12px;
 }
 
 /* Composer ---------------------------------------------------------------- */
@@ -4930,12 +5146,6 @@ textarea {
   border-color: var(--line-strong);
   background: var(--surface-2);
   color: var(--ink);
-}
-
-.view-analyze.is-workspace .chat-suggestions {
-  justify-content: flex-start;
-  margin-top: 10px;
-  padding: 0 4px;
 }
 
 .chat-quick-actions {
@@ -5479,35 +5689,6 @@ textarea {
 
 /* Responsive -------------------------------------------------------------- */
 
-@media (max-width: 1180px) {
-  .view-analyze.is-workspace .analyze-grid {
-    grid-template-columns: 1fr;
-    height: auto;
-  }
-
-  .view-analyze.is-workspace {
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
-  }
-
-  .view-analyze.is-workspace .analyze-main {
-    overflow: visible;
-    padding-bottom: 20px;
-  }
-
-  .view-analyze.is-workspace .chat-card {
-    height: auto;
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-
-  .view-analyze.is-workspace .chat-scroll {
-    min-height: 240px;
-    max-height: 460px;
-  }
-}
-
 @media (max-width: 900px) {
   .app-sidebar {
     width: min(300px, 86vw);
@@ -5616,8 +5797,23 @@ textarea {
     padding-top: 24px;
   }
 
+  .view-analyze.is-workspace {
+    height: calc(100vh - 54px);
+    height: calc(100dvh - 54px);
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .view-analyze.is-workspace .analyze-head {
     padding: 11px 18px;
+  }
+
+  .view-analyze.is-workspace .analyze-main {
+    padding: 16px 18px 24px;
+  }
+
+  .view-analyze.is-workspace .chat-card {
+    padding: 8px 18px 12px;
   }
 
   .analyze-corner {
@@ -5629,10 +5825,6 @@ textarea {
 @media (max-width: 720px) {
   .chat-composer-mode {
     display: none;
-  }
-
-  .view-analyze.is-workspace .chat-scroll {
-    max-height: 380px;
   }
 
   .view:not(.view-analyze) .page-head {
@@ -5647,6 +5839,26 @@ textarea {
 }
 
 @media (max-width: 560px) {
+  .results-card .report-reveal {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px 12px;
+    padding: 13px 14px;
+  }
+
+  .report-reveal-main {
+    flex-basis: 100%;
+  }
+
+  .report-reveal-side {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .report-body {
+    padding: 13px 14px 15px;
+  }
+
   .chat-hero {
     margin-bottom: 24px;
   }
@@ -5689,6 +5901,29 @@ textarea {
 
   .chat-quick-note {
     display: none;
+  }
+
+  .view-analyze.is-workspace .chat-scroll {
+    max-height: min(30dvh, 260px);
+    padding: 10px 12px;
+  }
+
+  .view-analyze.is-workspace .chat-suggestions {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    margin: 0 0 8px;
+    padding: 0 0 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .view-analyze.is-workspace .chat-suggestions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .view-analyze.is-workspace .chat-suggestions .chat-suggestion {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
 
   #view-reports,

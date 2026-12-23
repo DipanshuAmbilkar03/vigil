@@ -108,7 +108,9 @@ def test_app_renders_readable_policy_library_and_rule_checks(client: TestClient)
     assert "Inter" in styles
 
 
-def test_app_renders_a_grounded_policy_chat_sidebar(client: TestClient) -> None:
+def test_app_renders_a_grounded_policy_chat_below_photo_and_report(
+    client: TestClient,
+) -> None:
     page = client.get("/app/").text
     script = client.get("/app/app.js").text
     styles = client.get("/app/styles.css").text
@@ -131,6 +133,63 @@ def test_app_renders_a_grounded_policy_chat_sidebar(client: TestClient) -> None:
     assert "citationCard" in script
     assert "chat-context" in styles
     assert ".chat-composer" in styles
+
+
+def test_workspace_scrolls_photo_and_report_above_a_pinned_policy_chat(
+    client: TestClient,
+) -> None:
+    """The workspace scrolls photo/report above a bottom-pinned chat composer."""
+    page = client.get("/app/").text
+    script = client.get("/app/app.js").text
+    styles = client.get("/app/styles.css").text
+    assert "grid-template-columns: minmax(0, 1fr) minmax(380px, 420px);" not in styles
+    assert (
+        page.index('class="card app-card frame-card"')
+        < page.index('class="card app-card results-card"')
+        < page.index('id="policy-chat"')
+    )
+    for hook in (
+        'id="report-toggle"',
+        'aria-controls="report-body"',
+        'aria-expanded="false"',
+        'id="report-body" class="results-body report-body" hidden',
+        'id="report-reveal-summary"',
+        'id="report-reveal-label"',
+        ">Show report<",
+    ):
+        assert hook in page, hook
+
+    def rule(selector: str) -> str:
+        start = styles.index(selector)
+        return styles[start : styles.index("}", start)]
+
+    workspace_grid = rule(".view-analyze.is-workspace .analyze-grid")
+    assert "flex-direction: column;" in workspace_grid
+    assert "overflow: hidden;" in workspace_grid
+    assert "min-height: 0;" in workspace_grid
+    workspace_main = rule(".view-analyze.is-workspace .analyze-main")
+    assert "overflow-y: auto;" in workspace_main
+    assert "min-height: 0;" in workspace_main
+    workspace_chat = rule(".view-analyze.is-workspace .chat-card")
+    assert "position: relative;" in workspace_chat
+    assert "top: auto;" in workspace_chat
+    assert "border: 0;" in workspace_chat
+    workspace_compose = rule(".view-analyze.is-workspace .chat-compose-wrap")
+    assert "padding: 0;" in workspace_compose
+    assert "flex-shrink: 0;" in workspace_compose
+    assert ".view-analyze.is-workspace .chat-card > *" in styles
+    assert "max-width: 780px;" in styles
+    assert 'classList.toggle("has-conversation"' in script
+
+    assert ".report-reveal" in styles
+    assert ".report-reveal.is-open" in styles
+    assert "report-body" in styles
+    assert "setReportOpen" in script
+    assert "renderReportReveal" in script
+    assert "setReportOpen(false)" in script
+    assert 'setReportOpen($("report-body").hidden)' in script
+    assert '"Hide report"' in script
+    assert '"Show report"' in script
 
 
 def test_app_defaults_to_graphite_dark_theme_with_flat_sidebar_layout_and_policy_action(
@@ -168,7 +227,6 @@ def test_app_defaults_to_graphite_dark_theme_with_flat_sidebar_layout_and_policy
     assert "--composer-border: #36404a;" in styles
     assert "background: var(--sidebar-bg);" in styles
     assert "linear-gradient(var(--grid-line)" not in styles
-    assert "grid-template-columns: minmax(0, 1fr) minmax(380px, 420px);" in styles
     assert ".chat-messages.is-empty" in styles
     assert ".chat-hero-title" in styles
     assert "border-radius: 30px;" in styles

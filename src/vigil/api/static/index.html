@@ -315,15 +315,36 @@
               </section>
 
               <section class="card app-card results-card" aria-labelledby="findings-title">
-                <div class="panel-head">
-                  <div class="panel-title">
-                    <h2 id="findings-title">Findings</h2>
-                    <span id="summary" class="panel-meta"></span>
-                  </div>
+                <h2 id="findings-title" class="sr-only">Report</h2>
+                <button
+                  id="report-toggle"
+                  class="report-reveal"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="report-body"
+                >
+                  <span class="report-reveal-main">
+                    <span class="report-reveal-mark" aria-hidden="true">
+                      <svg class="icon"><use href="#i-clipboard-list"></use></svg>
+                    </span>
+                    <span class="report-reveal-copy">
+                      <span class="report-reveal-heading-row">
+                        <span class="report-reveal-title">Report</span>
+                        <span id="summary" class="panel-meta"></span>
+                      </span>
+                      <span id="report-reveal-summary" class="report-reveal-summary">Findings appear here after a photo is checked.</span>
+                    </span>
+                  </span>
+                  <span class="report-reveal-side">
+                    <span id="analysis-progress" class="analysis-progress" hidden aria-hidden="true"><span></span></span>
+                    <span class="report-reveal-action">
+                      <span id="report-reveal-label">Show report</span>
+                      <svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+                    </span>
+                  </span>
+                </button>
+                <div id="report-body" class="results-body report-body" hidden>
                   <button id="scope-toggle" class="text-button" type="button" hidden>Show all photos</button>
-                  <div id="analysis-progress" class="analysis-progress" hidden aria-hidden="true"><span></span></div>
-                </div>
-                <div class="results-body">
                   <div id="session-summary" class="session-summary" hidden></div>
                   <div id="reports" class="reports">
                     <div class="empty-state">

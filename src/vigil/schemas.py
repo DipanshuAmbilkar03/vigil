@@ -259,7 +259,7 @@ class ChatTurn(BaseModel):
 
 
 class ChatFinding(BaseModel):
-    """A compact snapshot of one analyzed finding shown beside the chat."""
+    """A compact snapshot of one analyzed finding sent to policy chat."""
 
     hazard: str = Field(default="", max_length=64)
     hazard_label: str = Field(default="", max_length=160)
