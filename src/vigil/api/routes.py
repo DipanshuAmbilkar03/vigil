@@ -561,6 +561,18 @@ async def chat(request: Request, payload: ChatRequest) -> ChatReply:
     bounded thumbnail of the active photo for photo questions.
     """
     svc = services(request)
+    principal = current_principal(request)
+    if principal is not None:
+        _check_cookie_origin(request, principal)
+    elif not svc.settings.allow_anonymous_chat:
+        # Chat is an operation, not read-only browsing: in authenticated
+        # deployments a visitor must sign in first (the console opens its
+        # sign-in dialog on 401). The open local workspace still works.
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "sign in to use policy chat",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     _enforce_rate_limit(
         request,
         "chat",
@@ -569,9 +581,6 @@ async def chat(request: Request, payload: ChatRequest) -> ChatReply:
         f"ip:{client_key(request)}",
         "too many chat messages; try again later",
     )
-    principal = current_principal(request)
-    if principal is not None:
-        _check_cookie_origin(request, principal)
     allow_llm = bool(svc.settings.chat_visitor_model or principal is not None)
     reply = await run_in_threadpool(
         svc.chat.answer,

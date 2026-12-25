@@ -97,9 +97,14 @@ class Settings(BaseSettings):
     # Policy chat spends tokens when a real provider is configured; cap it per client.
     chat_rate_limit: int = Field(default=30, ge=1, le=1000)
     chat_rate_window_seconds: int = Field(default=300, ge=1)
+    # Chat requires a signed-in principal in authenticated deployments
+    # (anonymous callers get 401 and the console opens its sign-in dialog).
+    # Set true to restore anonymous chat; the chat rate limit still applies.
+    allow_anonymous_chat: bool = False
     # When false, only signed-in accounts (normal users or administrators) get
-    # model-backed chat replies; visitors still get grounded answers from the
-    # local policy responder.
+    # model-backed chat replies; with anonymous chat disabled this only
+    # matters for the allow_anonymous_chat opt-in, where visitors get
+    # grounded answers from the local policy responder.
     chat_visitor_model: bool = True
     # Failed sign-in attempts only (successful logins are never counted):
     # this many failures per identity within the window locks out further

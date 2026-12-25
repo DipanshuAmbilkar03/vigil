@@ -60,7 +60,8 @@ All settings use the `VIGIL_` prefix and can live in `.env`.
 | `VIGIL_ANALYZE_RATE_LIMIT` | `20` | Image analyses allowed per client (per user when signed in) per window |
 | `VIGIL_ANALYZE_RATE_WINDOW_SECONDS` | `3600` | Rate-limit window length |
 | `VIGIL_ALLOW_REGISTRATION` | `true` | Normal accounts can self-register with an email and password (8+ chars, stored only as salted scrypt hashes) into owner-scoped private workspaces; set `false` to close public registration |
-| `VIGIL_CHAT_VISITOR_MODEL` | `true` | Visitors may use the configured model via `POST /chat`; `false` gives visitors the verified local responder and reserves model calls for signed-in accounts |
+| `VIGIL_ALLOW_ANONYMOUS_CHAT` | `false` | Chat requires sign-in in authenticated deployments (401 for visitors); `true` restores anonymous chat under the chat rate limit |
+| `VIGIL_CHAT_VISITOR_MODEL` | `true` | With anonymous chat enabled, whether visitors may use the configured model via `POST /chat`; `false` gives visitors the verified local responder and reserves model calls for signed-in accounts |
 | `VIGIL_CHAT_RATE_LIMIT` | `30` | Policy-chat messages allowed per client per window |
 | `VIGIL_CHAT_RATE_WINDOW_SECONDS` | `300` | Policy-chat rate-limit window length |
 | `VIGIL_SKIP_INGEST` | `0` | The image seeds `data/policies` on boot; set `1` to manage it yourself |
@@ -143,9 +144,9 @@ account dialog. Normal visitors and users can create an email/password account
 (the **Create account** tab) and sign in to their own private workspace;
 each normal account reads only its own saved photos, findings, reviews, and
 statistics, and foreign report IDs return `404`. The public policy library,
-search and local chat stay available to visitors; image analysis requires
-sign-in (set `VIGIL_ALLOW_ANONYMOUS_ANALYZE=true` to restore non-persisting
-anonymous previews). Administrators unlock deployment-wide incident reads, policy
+search stays available to visitors; image analysis and chat require
+sign-in (set `VIGIL_ALLOW_ANONYMOUS_ANALYZE=true` / `VIGIL_ALLOW_ANONYMOUS_CHAT=true`
+to restore anonymous previews/chat). Administrators unlock deployment-wide incident reads, policy
 ingestion, saving analyses without an owner, and reviewing any report. Passwords
 are stored only as salted scrypt hashes; the password or bearer token is
 exchanged for a random opaque session token in an `HttpOnly`, `SameSite=Lax`

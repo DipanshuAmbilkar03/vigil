@@ -361,7 +361,7 @@ def test_chat_endpoint_returns_grounded_reply(
     assert body["follow_up_questions"]
 
 
-def test_chat_works_for_visitors_when_admin_auth_is_configured(
+def test_chat_requires_sign_in_when_admin_auth_is_configured(
     settings: Settings, seeded_store: MemoryVectorStore
 ) -> None:
     secured = settings.model_copy(update={"api_key": SecretStr("admin-token")})
@@ -370,6 +370,29 @@ def test_chat_works_for_visitors_when_admin_auth_is_configured(
         assert status["required"] is True
         assert status["authenticated"] is False
 
+        # Visitors must sign in before using chat.
+        anon = client.post(
+            "/chat",
+            json={"message": "When is a face covering required?"},
+        )
+        assert anon.status_code == 401
+
+        response = client.post(
+            "/chat",
+            json={"message": "When is a face covering required?"},
+            headers={"Authorization": "Bearer admin-token"},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["citations"][0]["clause_id"] == "HCS-2.5"
+
+
+def test_anonymous_chat_opt_in_restores_visitor_chat(
+    settings: Settings, seeded_store: MemoryVectorStore
+) -> None:
+    secured = settings.model_copy(
+        update={"api_key": SecretStr("admin-token"), "allow_anonymous_chat": True}
+    )
+    with make_client(secured, seeded_store) as client:
         response = client.post(
             "/chat",
             json={"message": "When is a face covering required?"},
@@ -397,8 +420,7 @@ def test_visitor_chat_skips_model_when_configured(
     )
     with make_client(secured, seeded_store, llm=llm) as client:
         visitor = client.post("/chat", json={"message": "What does HCS-2.2 require?"})
-        assert visitor.status_code == 200, visitor.text
-        assert visitor.json()["mode"] == "local"
+        assert visitor.status_code == 401
         assert llm.calls == []
 
         login = client.post("/auth/login", json={"password": "correct horse"})
@@ -488,7 +510,11 @@ def test_chat_never_exposes_server_secrets(
         }
     )
     with make_client(secured, seeded_store) as client:
-        chat = client.post("/chat", json={"message": "What does HCS-2.2 require?"})
+        chat = client.post(
+            "/chat",
+            json={"message": "What does HCS-2.2 require?"},
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
         assert chat.status_code == 200
         bodies = [
             chat.text,

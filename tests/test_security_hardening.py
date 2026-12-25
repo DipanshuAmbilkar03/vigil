@@ -137,6 +137,20 @@ def test_anonymous_image_analysis_requires_sign_in_or_opt_in(
         assert too_big.status_code == 413
 
 
+def test_anonymous_chat_requires_sign_in(settings: Settings, seeded_store) -> None:
+    secured = settings.model_copy(update={"api_key": SecretStr("s3cret")})
+    app = create_app(secured, llm=FakeLLM(), store=seeded_store)
+    with TestClient(app) as client:
+        anon = client.post("/chat", json={"message": "What does HCS-2.2 require?"})
+        assert anon.status_code == 401
+        signed_in = client.post(
+            "/chat",
+            json={"message": "What does HCS-2.2 require?"},
+            headers={"Authorization": "Bearer s3cret"},
+        )
+        assert signed_in.status_code == 200, signed_in.text
+
+
 def test_per_user_report_quota(settings: Settings, seeded_store, monkeypatch, jpeg_bytes) -> None:
     enable_vision(monkeypatch)
     # One stub upload saves two reports (helmet + vest), so a quota of two

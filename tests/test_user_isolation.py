@@ -532,9 +532,9 @@ def test_chat_for_a_signed_in_user_is_model_backed_but_never_persisted(
     with TestClient(app) as client:
         token, _ = register(client, "alice@example.com")
 
+        # Once an account exists, anonymous chat is refused (sign-in required).
         visitor = client.post("/chat", json={"message": "When is a face covering required?"})
-        assert visitor.status_code == 200, visitor.text
-        assert visitor.json()["mode"] == "local"
+        assert visitor.status_code == 401
         assert llm.calls == []
 
         reply = client.post(

@@ -297,10 +297,12 @@ browser, or returned in a response. `ChatService` answers policy questions from
 the indexed clauses through the same hybrid retriever; a model reply is accepted
 only when every cited clause ID exists in the retrieved candidates and its text
 passes verification. Unknown clauses, unverifiable quotes, or provider failures
-fall back to the deterministic local responder with a notice. `POST /chat` is
-rate-limited per client, and `VIGIL_CHAT_VISITOR_MODEL=false` reserves
-provider-backed chat for signed-in accounts while visitors keep the local
-verified responder. Chat is ephemeral: history lives only in the browser tab,
+fall back to the deterministic local responder with a notice. `POST /chat`
+requires sign-in in authenticated deployments (401 for visitors; the console
+opens its sign-in dialog) and is rate-limited per client; set
+`VIGIL_ALLOW_ANONYMOUS_CHAT=true` to restore anonymous chat, where
+`VIGIL_CHAT_VISITOR_MODEL=false` additionally reserves provider-backed replies
+for signed-in accounts. Chat is ephemeral: history lives only in the browser tab,
 is cleared on sign-out/account switch, and is never stored in the database.
 
 ### Where data lives
@@ -391,8 +393,8 @@ Open the account dialog from the sidebar profile to **Create account** or
 password. The server stores only hashed random session tokens and returns them
 in an `HttpOnly` cookie, so passwords and tokens never live in page scripts or
 `localStorage`. Normal accounts see only their own saved analyses, reviews, and
-statistics; shared policy browsing/search and non-persisting previews remain
-available to visitors. Administrators see the deployment-wide incident log,
+statistics; shared policy browsing/search remain available to visitors, while
+image analysis and chat require sign-in. Administrators see the deployment-wide incident log,
 ingest policies, review any report, and see backend detail in `/health`
 (and, when `VIGIL_CHAT_VISITOR_MODEL=false`, signed-in accounts keep
 provider-backed chat while visitors get the verified local responder). A local
@@ -481,12 +483,14 @@ read or review their own stored records. Stored-data endpoints return `401`
 anonymously whenever auth is configured, production requires auth, or any
 normal account exists. `POST /analyze/image` stays public so visitors can try
 the detector, but anonymous results are previews and are never written to the
-incident log. Policy reads (`/policies`, `/search`), `/chat`, `/health`, and
-`/ready` stay public. `POST /chat` never accepts credentials from the browser
-and is rate-limited per client; it answers from the indexed clauses and keeps
-provider keys strictly on the server. With `VIGIL_CHAT_VISITOR_MODEL=false`,
-anonymous visitors get the verified local responder and only signed-in accounts
-(normal or administrator) can reach the configured model. In production,
+incident log. Policy reads (`/policies`, `/search`), `/health`, and `/ready`
+stay public; `POST /chat` requires sign-in in authenticated deployments. It
+never accepts credentials from the browser and is rate-limited per client; it
+answers from the indexed clauses and keeps provider keys strictly on the
+server. With `VIGIL_CHAT_VISITOR_MODEL=false` (and anonymous chat opted in via
+`VIGIL_ALLOW_ANONYMOUS_CHAT=true`), anonymous visitors get the verified local
+responder and only signed-in accounts (normal or administrator) can reach the
+configured model. In production,
 `/docs`, `/openapi.json`, and wildcard CORS are disabled, and `/analyze/image`
 is rate-limited per client.
 
