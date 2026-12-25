@@ -325,6 +325,108 @@ _TOPIC_KEYWORDS: dict[HazardType, tuple[str, ...]] = {
 
 _SEVERITY_RANK = {severity.value: rank for rank, severity in enumerate(SEVERITY_ORDER)}
 
+# Words that mark a question as being about this app or site safety. Used by
+# the topic guardrail so the configured provider key cannot be spent on
+# unrelated/personal requests. Deliberately ordinary words ("photo",
+# "report", "sign in") — users ask app questions in plain language.
+_APP_TOPIC_WORDS = frozenset(
+    {
+        "violat",
+        "voilat",
+        "wrong",
+        "violation",
+        "violations",
+        "voilation",
+        "ppe",
+        "hazard",
+        "hazards",
+        "safety",
+        "policy",
+        "policies",
+        "clause",
+        "clauses",
+        "regulation",
+        "regulations",
+        "rule",
+        "rules",
+        "helmet",
+        "helmets",
+        "vest",
+        "vests",
+        "mask",
+        "masks",
+        "respirator",
+        "zone",
+        "zones",
+        "restricted",
+        "review",
+        "approve",
+        "approval",
+        "reject",
+        "escalate",
+        "report",
+        "reports",
+        "incident",
+        "incidents",
+        "finding",
+        "findings",
+        "photo",
+        "photos",
+        "image",
+        "images",
+        "picture",
+        "pictures",
+        "camera",
+        "upload",
+        "sign",
+        "login",
+        "account",
+        "register",
+        "password",
+        "export",
+        "confidence",
+        "severity",
+        "site",
+        "worker",
+        "workers",
+        "person",
+        "people",
+        "head",
+        "protection",
+        "face",
+        "covering",
+        "coverings",
+        "segregation",
+        "pedestrian",
+        "plant",
+        "first",
+        "steps",
+        "next",
+    }
+)
+
+# "What violation did this person do?" style questions (including the common
+# misspelling) should get the findings overview, not a keyword search miss.
+_FINDING_ASK_RE = re.compile(r"\b(?:violat\w*|voilat\w*|wrong|happening|problems?|issues?)\b")
+
+
+_CONTINUATION_WORDS = frozenset(
+    {"that", "it", "this", "above", "previous", "more", "else", "there"}
+)
+
+
+def _is_on_topic(message: str, context: ChatContext, *, has_history: bool = False) -> bool:
+    if extract_clause_ids(message):
+        return True
+    if context.findings or context.image_data_url or context.description.strip():
+        return True
+    tokens = set(_WORD_RE.findall(message.lower()))
+    if tokens & _APP_TOPIC_WORDS:
+        return True
+    # Follow-ups ("explain that more") are fine only with prior turns.
+    return bool(has_history and tokens & _CONTINUATION_WORDS)
+
+
 CHAT_SYSTEM_PROMPT = """You are ClearCite, a construction-site safety compliance copilot.
 
 You answer questions about the current photo and the site's indexed safety
@@ -499,6 +601,23 @@ class ChatService:
             )
 
         explicit_ids = extract_clause_ids(clean)
+        # Topic guardrail: the server-side key only answers about site
+        # safety, this photo's findings, and using this app. Anything else
+        # is refused locally without spending a single provider token.
+        if not _GREETING_RE.match(clean.lower()) and not _is_on_topic(
+            clean, context, has_history=bool(history)
+        ):
+            return ChatReply(
+                answer=(
+                    "I can only help with site-safety policy, the current photo's "
+                    "findings, and using this app. Ask me about a hazard (like head "
+                    "protection), a clause (like HCS-2.2), your photo, or how to "
+                    "upload, sign in, or review a report."
+                ),
+                follow_up_questions=_default_follow_ups(context),
+                mode="local",
+                model="local-policy-responder",
+            )
         missing_explicit = [cid for cid in explicit_ids if cid not in corpus.by_id]
         can_use_model = (
             allow_llm
@@ -634,6 +753,11 @@ class ChatService:
                 context=context,
                 corpus=corpus,
             )
+
+        # Generic "what violation/wrong did this person do?" asks about the
+        # loaded findings, even when no hazard keyword or exact phrase matches.
+        if has_findings and _FINDING_ASK_RE.search(lower):
+            return self._overview_answer(message, context, corpus)
 
         image_reference = _IMAGE_WORDS_RE.search(lower) is not None
         overview_request = image_reference and _IMAGE_REQUEST_RE.search(lower) is not None
@@ -1089,7 +1213,10 @@ class ChatService:
             system=CHAT_SYSTEM_PROMPT,
             prompt="\n".join(prompt_parts),
             json_schema=CHAT_SCHEMA,
-            max_tokens=self.settings.chat_max_tokens,
+            # Reasoning providers burn budget thinking; 2,500 can return an
+            # empty completion on larger prompts. Floor at 4,000 (a cap, not
+            # a target — unused tokens are not spent).
+            max_tokens=max(self.settings.chat_max_tokens, 4000),
             image_data_url=context.image_data_url or None,
         )
         payload = parse_json_object(raw)

@@ -44,7 +44,10 @@ def jpeg_bytes() -> bytes:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
+    # Hermetic: never inherit the developer's real .env (e.g. a locally set
+    # VIGIL_ADMIN_PASSWORD would change auth behavior for every test).
     return Settings(
+        _env_file=None,
         env="test",
         database_url=f"sqlite:///{tmp_path / 'test.db'}",
         vector_backend="memory",

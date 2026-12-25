@@ -288,6 +288,19 @@ function isOpenWorkspace(auth = state.auth) {
   return Boolean(auth.authenticated && auth.role === "admin" && auth.method === "none");
 }
 
+/* Visitors in an authenticated deployment must sign in before touching a
+   photo at all: no file picker, no queue, no preview. Returns true when
+   the caller should stop (and the sign-in dialog has been opened). */
+function photoSignInRequired() {
+  return Boolean(state.auth.required && !state.auth.authenticated);
+}
+
+function promptSignInForPhoto() {
+  if (!photoSignInRequired()) return false;
+  openAdminDialog("Sign in to analyze a photo.", "login");
+  return true;
+}
+
 function showAuthForms() {
   return !state.auth.authenticated || isOpenWorkspace();
 }
@@ -1188,6 +1201,30 @@ function placeLabel(placed, x, top, width, height, bounds) {
   return y;
 }
 
+const ISSUE_SHORT_LABELS = {
+  ppe_missing_helmet: "No helmet",
+  ppe_missing_vest: "No hi-vis vest",
+  ppe_missing_mask: "No face covering",
+  unauthorized_zone: "Restricted zone",
+  pedestrian_vehicle_proximity: "Too close to plant",
+};
+
+/* Map person bbox -> short issue labels from the frame's events. A person
+   with no entry is compliant (wearing required PPE / no hazard) and gets
+   no box at all — only people actually in violation are boxed. */
+function personIssueMap(result) {
+  const map = new Map();
+  for (const event of result?.events || []) {
+    if (!event.subject_bbox) continue;
+    const key = event.subject_bbox.join(",");
+    const labels = map.get(key) || [];
+    const label = ISSUE_SHORT_LABELS[event.hazard] || event.hazard_label || event.hazard;
+    if (label && !labels.includes(label)) labels.push(label);
+    map.set(key, labels);
+  }
+  return map;
+}
+
 function drawBoxes() {
   const frame = activeFrame();
   const result = frame?.result;
@@ -1209,8 +1246,22 @@ function drawBoxes() {
 
   const area = (detection) =>
     (detection.bbox[2] - detection.bbox[0]) * (detection.bbox[3] - detection.bbox[1]);
+  const issuesByPerson = personIssueMap(result);
+  const isPerson = (detection) => detection.label === "person" || detection.label === "worker";
+  const isViolationPerson = (detection) =>
+    isPerson(detection) && issuesByPerson.has(detection.bbox.join(","));
+  // Only people actually in violation are boxed. Compliant people (wearing
+  // their PPE) and positive PPE detections are not drawn — they are simply
+  // counted in the summary line under the photo.
   const ordered = [...result.detections]
-    .filter((detection) => DETECTION_LABELS[detection.label])
+    .filter(
+      (detection) =>
+        DETECTION_LABELS[detection.label] &&
+        (isViolationPerson(detection) ||
+          NEGATIVE_DETECTIONS.has(detection.label) ||
+          PLANT_LABELS.has(detection.label) ||
+          CONE_LABELS.has(detection.label)),
+    )
     .sort((a, b) => area(b) - area(a));
 
   for (const detection of ordered) {
@@ -1219,11 +1270,11 @@ function drawBoxes() {
     const y = y1 * rect.height;
     const w = (x2 - x1) * rect.width;
     const h = (y2 - y1) * rect.height;
-    const color = labelColor(detection.label);
+    const color = isViolationPerson(detection) ? "#e5534b" : labelColor(detection.label);
     const dashed = NEGATIVE_DETECTIONS.has(detection.label);
 
     ctx.strokeStyle = color;
-    ctx.lineWidth = detection.label === "person" ? 2 : 1.5;
+    ctx.lineWidth = isPerson(detection) ? 2 : 1.5;
     ctx.setLineDash(dashed ? [5, 4] : []);
     ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([]);
@@ -1234,14 +1285,13 @@ function drawBoxes() {
   const labelHeight = labelSize + 8;
   ctx.font = `600 ${labelSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
   for (const detection of ordered) {
-    if (detection.label !== "person" && !NEGATIVE_DETECTIONS.has(detection.label)) continue;
+    if (!isViolationPerson(detection) && !NEGATIVE_DETECTIONS.has(detection.label)) continue;
 
-    const color = labelColor(detection.label);
+    const color = isViolationPerson(detection) ? "#e5534b" : labelColor(detection.label);
     const confidence = Math.round(detection.confidence * 100);
-    const text =
-      detection.label === "person"
-        ? `${detectionName(detection.label)} ${confidence}%`
-        : `${detectionName(detection.label)} · ${confidence}%`;
+    const text = isViolationPerson(detection)
+      ? (issuesByPerson.get(detection.bbox.join(",")) || []).join(" · ")
+      : `${detectionName(detection.label)} · ${confidence}%`;
     const width = ctx.measureText(text).width + 12;
     const x = Math.max(0, Math.min(detection.bbox[0] * rect.width, rect.width - width));
     const boxTop = detection.bbox[1] * rect.height;
@@ -1261,7 +1311,7 @@ function drawBoxes() {
   }
 }
 
-function renderDetectionSummary(detections) {
+function renderDetectionSummary(detections, events = []) {
   const node = $("detection-summary");
   if (!detections.length) {
     node.hidden = true;
@@ -1289,13 +1339,19 @@ function renderDetectionSummary(detections) {
   }
 
   const parts = [];
-  if (counts.person) parts.push(plural(counts.person, "person", "people"));
+  if (counts.person) {
+    parts.push(`${plural(counts.person, "person", "people")} detected`);
+    const issuePersons = personIssueMap({ events }).size;
+    if (issuePersons) parts.push(`${issuePersons} with issues`);
+    const compliant = counts.person - issuePersons;
+    if (compliant > 0) parts.push(`${compliant} compliant (no issue)`);
+    else if (!issuePersons) parts.push("no issues found");
+  }
   if (counts.helmet) parts.push(plural(counts.helmet, "helmet"));
   if (counts.vest) parts.push(plural(counts.vest, "hi-vis vest"));
   if (counts.mask) parts.push(plural(counts.mask, "face covering"));
   if (counts.plant) parts.push(plural(counts.plant, "plant item"));
   if (counts.cone) parts.push(plural(counts.cone, "safety cone"));
-  if (counts.negative) parts.push(`${counts.negative} PPE ${counts.negative === 1 ? "issue" : "issues"}`);
 
   node.hidden = parts.length === 0;
   node.textContent = parts.join(" · ");
@@ -1348,7 +1404,7 @@ function renderActiveFrame() {
     frameWarnings.hidden = false;
   }
 
-  renderDetectionSummary(result.detections);
+  renderDetectionSummary(result.detections, result.events || []);
   drawBoxes();
 }
 
@@ -1686,18 +1742,58 @@ function citationCard(citation, { compact = false } = {}) {
 const RULE_STATUS_LABELS = { pass: "Pass", warn: "Review", fail: "Fail" };
 const RULE_STATUS_ICONS = { pass: "#i-check", warn: "#i-alert", fail: "#i-x" };
 
+/* Plain-English version of each server check. The server's detailed
+   wording stays available as the item's title (audit detail); users see
+   one short line they can act on. */
+function friendlyRuleCheck(check) {
+  const status = RULE_STATUS_LABELS[check.status] ? check.status : "warn";
+  const detail = String(check.detail || "");
+  switch (check.id) {
+    case "citation_resolution":
+      return status === "pass"
+        ? ["Policy clause found", "The cited clause exists in the policy library."]
+        : ["Policy clause not found", "That clause was not in the retrieved policy — it was removed."];
+    case "quote_verbatim":
+      return status === "pass"
+        ? ["Quote matches exactly", "The quoted words are copied word-for-word from the clause."]
+        : ["Quote does not match", "The quoted words were not found in the clause."];
+    case "clause_applicability":
+      return status === "pass"
+        ? ["Relevant to this hazard", "The clause is about this type of issue."]
+        : ["Relevance unclear", "The clause may not be about this hazard — a person should check."];
+    case "severity_floor":
+      return status === "pass"
+        ? ["Severity is correct", "Meets the minimum severity required for this hazard."]
+        : ["Severity adjusted", "Raised to the minimum severity required for this hazard."];
+    case "human_review": {
+      if (status === "pass") return ["No human review needed", "Safe to log without a second check."];
+      const lower = detail.toLowerCase();
+      let reason = "A person should check this before action is taken.";
+      if (lower.includes("confidence")) reason = "The AI was not confident enough — a person must check.";
+      else if (lower.includes("critical")) reason = "Critical severity always needs a competent person.";
+      else if (lower.includes("unavailable")) reason = "Automatic assessment was unavailable — manual review needed.";
+      else if (lower.includes("not grounded") || lower.includes("invalid citation"))
+        reason = "The policy citation could not be verified.";
+      else if (lower.includes("severity raised")) reason = "Severity was raised to the policy minimum.";
+      else if (lower.includes("applicable clause")) reason = "No clearly applicable clause was found.";
+      return ["Needs human review", reason];
+    }
+    default:
+      return [check.label || check.id || "Check", detail];
+  }
+}
+
 function ruleChecksList(checks) {
   const list = el("ul", "rule-checks");
   for (const check of checks) {
     const status = RULE_STATUS_LABELS[check.status] ? check.status : "warn";
+    const [title, shortDetail] = friendlyRuleCheck(check);
     const item = el("li", `rule-check ${status}`);
+    if (check.detail) item.title = check.detail;
     const pill = el("span", `rule-status ${status}`);
     pill.append(svgIcon(RULE_STATUS_ICONS[status]), document.createTextNode(RULE_STATUS_LABELS[status]));
     const copy = el("div", "rule-copy");
-    copy.append(
-      el("strong", null, check.label || check.id || "Check"),
-      el("span", null, check.detail || ""),
-    );
+    copy.append(el("strong", null, title), el("span", null, shortDetail));
     item.append(pill, copy);
     list.append(item);
   }
@@ -1726,9 +1822,15 @@ function reportCard(report, saved = true) {
 
   card.append(top, el("p", "summary", incidentSummary(report)), meta);
 
+  if (report.required_actions?.length) {
+    const next = el("p", "report-next-step");
+    next.append(el("strong", null, "Do now: "), document.createTextNode(report.required_actions[0]));
+    card.append(next);
+  }
+
   if (report.citations?.length) {
     const basis = el("div", "report-basis");
-    for (const citation of report.citations) {
+    for (const citation of report.citations.slice(0, 2)) {
       const row = el("div", "report-basis-row");
       row.append(
         el("code", null, citation.clause_id),
@@ -1737,6 +1839,11 @@ function reportCard(report, saved = true) {
       if (citation.verified) row.append(el("span", "flag verified", "Verified"));
       else row.append(el("span", "flag failed", "Unverified"));
       basis.append(row);
+    }
+    if (report.citations.length > 2) {
+      basis.append(
+        el("span", "report-basis-more", `+${report.citations.length - 2} more in details below`),
+      );
     }
     card.append(basis);
   }
@@ -1763,15 +1870,15 @@ function reportCard(report, saved = true) {
 
   if (report.required_actions?.length) {
     const actions = el("div", "report-detail-block");
-    actions.append(el("h4", null, "Required actions"));
-    const list = el("ul", "actions");
+    actions.append(el("h4", null, "What to do now"));
+    const list = el("ol", "actions numbered-actions");
     for (const action of report.required_actions) list.append(el("li", null, action));
     actions.append(list);
     body.append(actions);
   }
 
   const checks = el("div", "report-detail-block");
-  checks.append(el("h4", null, "Rule checks"));
+  checks.append(el("h4", null, "Safety checks"));
   if (report.rule_checks?.length) {
     checks.append(ruleChecksList(report.rule_checks));
   } else {
@@ -1780,9 +1887,9 @@ function reportCard(report, saved = true) {
   body.append(checks);
 
   const cites = el("div", "report-detail-block");
-  cites.append(el("h4", null, "Policy basis"));
+  cites.append(el("h4", null, "Policy rule"));
   if (report.citations?.length) {
-    for (const citation of report.citations) cites.append(citationCard(citation));
+    for (const citation of report.citations) cites.append(citationCard(citation, { compact: true }));
   } else {
     cites.append(el("p", "muted", "No verified citations returned."));
   }
@@ -2218,6 +2325,7 @@ function chatHeroElement() {
     );
     button.append(icon, copy);
     button.addEventListener("click", () => {
+      if (promptSignInForPhoto()) return;
       if (card.key === "upload") $("file")?.click();
       else if (card.key === "camera") $("camera-file")?.click();
       else loadSample();
@@ -2371,6 +2479,10 @@ async function sendChatMessage(text) {
 function resetChat() {
   state.chat.controller?.abort();
   state.chat.seq += 1;
+  // Also forget the server-side memory for signed-in users (best effort).
+  if (state.auth.role === "user") {
+    api("/chat/reset", { method: "POST", skipAuthDialog: true }).catch(() => {});
+  }
   state.chat.messages = [];
   state.chat.pending = false;
   state.chat.controller = null;
@@ -2446,6 +2558,8 @@ function refreshAnalyze() {
 }
 
 function addFiles(fileList) {
+  // Backstop for drop/paste/change entry points: visitors never queue a photo.
+  if (promptSignInForPhoto()) return;
   const files = [...fileList];
   if (!files.length) return;
 
@@ -2551,6 +2665,7 @@ async function runQueue() {
 }
 
 async function loadSample() {
+  if (promptSignInForPhoto()) return;
   const button = $("sample");
   button.disabled = true;
   setStatus("Loading the sample photo…");
@@ -2842,12 +2957,12 @@ async function loadReports() {
 function buildDetailMeta(report) {
   const grid = el("dl", "detail-meta");
   const entries = [
-    ["Frame", report.frame_ref],
-    ["Camera", report.camera_id],
-    ["Captured", formatTimestamp(report.captured_at)],
-    ["Confidence", percent(report.confidence)],
-    ["Policy check", report.grounded ? "Verified" : "Not verified"],
-    ["Event ID", report.event_id],
+    ["Photo", report.frame_ref],
+    ["Source", report.camera_id],
+    ["Date & time", formatTimestamp(report.captured_at)],
+    ["AI certainty", percent(report.confidence)],
+    ["Policy verified", report.grounded ? "Yes" : "No"],
+    ["Report ID", report.event_id],
   ];
   for (const [label, value] of entries) {
     const cell = el("div");
@@ -2857,22 +2972,57 @@ function buildDetailMeta(report) {
   return grid;
 }
 
-function buildCitations(report) {
+function detailSection(title, subtitle) {
   const section = el("section", "detail-section");
-  section.append(el("h3", null, "Policy basis"));
+  section.append(el("h3", null, title));
+  if (subtitle) section.append(el("p", "detail-section-sub", subtitle));
+  return section;
+}
+
+/* One-glance verdict at the top of the opened report: can this finding be
+   trusted as-is, or does a person need to check it first? */
+function buildDetailVerdict(report) {
+  const needsReview = Boolean(report.needs_human_review);
+  const grounded = Boolean(report.grounded);
+  const state = needsReview ? "is-review" : grounded ? "is-ok" : "is-warn";
+  const icon = needsReview || !grounded ? "#i-alert" : "#i-shield-check";
+  const title = needsReview
+    ? "Needs a human check"
+    : grounded
+      ? "Verified against policy"
+      : "Not fully verified";
+  const text = needsReview
+    ? "Do not act on this finding alone — a competent person should confirm it first."
+    : grounded
+      ? "Policy citations are verified. You can act on the required actions below."
+      : "Some policy citations could not be verified — treat this finding with caution.";
+  const box = el("div", `detail-verdict ${state}`);
+  const iconWrap = el("span", "detail-verdict-icon");
+  iconWrap.append(svgIcon(icon));
+  const copy = el("div", "detail-verdict-copy");
+  copy.append(el("strong", null, title), el("p", null, text));
+  box.append(iconWrap, copy);
+  return box;
+}
+
+function buildCitations(report) {
+  const section = detailSection("Policy rule", "Exact words from the safety manual.");
   if (!report.citations?.length) {
     section.append(el("p", "muted", "No verified citations for this incident."));
     return section;
   }
   for (const citation of report.citations) {
-    section.append(citationCard(citation));
+    // Quote stays visible; the long full-clause paragraph starts collapsed.
+    section.append(citationCard(citation, { compact: true }));
   }
   return section;
 }
 
 function buildRuleChecks(report) {
-  const section = el("section", "detail-section");
-  section.append(el("h3", null, "Rule checks"));
+  const section = detailSection(
+    "Safety checks",
+    "Automatic checks done before this report can be trusted.",
+  );
   if (report.rule_checks?.length) section.append(ruleChecksList(report.rule_checks));
   else section.append(el("p", "muted", "No rule checks were recorded for this incident."));
   return section;
@@ -3054,15 +3204,18 @@ function renderReportDetail(body) {
     container,
     title,
     el("p", "detail-summary", incidentSummary(report)),
+    buildDetailVerdict(report),
     buildDetailMeta(report),
   );
 
   container.append(buildRuleChecks(report));
 
   if (report.required_actions?.length) {
-    const actions = el("section", "detail-section");
-    actions.append(el("h3", null, "Required actions"));
-    const list = el("ul", "actions");
+    const actions = detailSection(
+      "What to do now",
+      "Follow these steps to close this finding.",
+    );
+    const list = el("ol", "actions numbered-actions");
     for (const action of report.required_actions) list.append(el("li", null, action));
     actions.append(list);
     container.append(actions);
@@ -3070,8 +3223,11 @@ function renderReportDetail(body) {
 
   container.append(buildCitations(report));
 
-  const rationale = el("section", "detail-section");
-  rationale.append(el("h3", null, "Why this severity"), el("p", null, report.rationale));
+  const rationale = detailSection(
+    "Why this severity",
+    "How the severity level was decided.",
+  );
+  rationale.append(el("p", null, report.rationale));
   container.append(rationale);
 
   const issues = report.trace?.issues || [];
@@ -3638,14 +3794,19 @@ function wireAnalyze() {
     [$("camera-replace"), cameraInput],
   ]) {
     if (!control) continue;
+    control.addEventListener("click", (event) => {
+      if (promptSignInForPhoto()) event.preventDefault();
+    });
     control.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
+      if (promptSignInForPhoto()) return;
       picker.click();
     });
   }
   drop.addEventListener("click", (event) => {
     if (event.target.closest("button, label, a, input")) return;
+    if (promptSignInForPhoto()) return;
     input.click();
   });
 
@@ -3734,8 +3895,12 @@ function wireAnalyze() {
   });
 
   sample.addEventListener("click", loadSample);
-  $("dropzone-pick")?.addEventListener("click", () => input.click());
-  $("add-frames")?.addEventListener("click", () => input.click());
+  $("dropzone-pick")?.addEventListener("click", () => {
+    if (!promptSignInForPhoto()) input.click();
+  });
+  $("add-frames")?.addEventListener("click", () => {
+    if (!promptSignInForPhoto()) input.click();
+  });
   $("clear-session").addEventListener("click", clearSession);
   $("report-toggle").addEventListener("click", () => {
     setReportOpen($("report-body").hidden);

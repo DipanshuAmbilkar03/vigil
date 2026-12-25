@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import (
     APIRouter,
@@ -59,6 +59,7 @@ from vigil.policy_library import build_policy_library, hydrate_report_citations
 from vigil.schemas import (
     ChatReply,
     ChatRequest,
+    ChatTurn,
     FrameObservations,
     IncidentReport,
     IngestResult,
@@ -551,6 +552,23 @@ def policies(request: Request) -> PolicyLibrary:
     return build_policy_library(services(request).store.records())
 
 
+def _require_chat_principal(request: Request) -> Principal | None:
+    principal = current_principal(request)
+    if principal is not None:
+        _check_cookie_origin(request, principal)
+        return principal
+    if not services(request).settings.allow_anonymous_chat:
+        # Chat is an operation, not read-only browsing: in authenticated
+        # deployments a visitor must sign in first (the console opens its
+        # sign-in dialog on 401). The open local workspace still works.
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "sign in to use policy chat",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return None
+
+
 @router.post("/chat", response_model=ChatReply)
 async def chat(request: Request, payload: ChatRequest) -> ChatReply:
     """Grounded safety-copilot reply, proxied through the server-side LLM.
@@ -561,18 +579,7 @@ async def chat(request: Request, payload: ChatRequest) -> ChatReply:
     bounded thumbnail of the active photo for photo questions.
     """
     svc = services(request)
-    principal = current_principal(request)
-    if principal is not None:
-        _check_cookie_origin(request, principal)
-    elif not svc.settings.allow_anonymous_chat:
-        # Chat is an operation, not read-only browsing: in authenticated
-        # deployments a visitor must sign in first (the console opens its
-        # sign-in dialog on 401). The open local workspace still works.
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "sign in to use policy chat",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    principal = _require_chat_principal(request)
     _enforce_rate_limit(
         request,
         "chat",
@@ -581,18 +588,58 @@ async def chat(request: Request, payload: ChatRequest) -> ChatReply:
         f"ip:{client_key(request)}",
         "too many chat messages; try again later",
     )
+    # Daily spend cap per account (per IP for opted-in anonymous chat);
+    # administrators and the open local workspace are exempt.
+    user_id = principal.user_id if principal is not None and principal.role == "user" else None
+    if principal is None or user_id is not None:
+        _enforce_rate_limit(
+            request,
+            "chat_day",
+            svc.settings.chat_daily_limit_per_user,
+            86_400,
+            f"user:{user_id}" if user_id is not None else f"ip:{client_key(request)}",
+            "daily chat limit reached; try again tomorrow",
+        )
+    # Server-side memory for signed-in users: stored turns take precedence
+    # over what the browser sends, so memory survives reloads/devices.
+    history = payload.history
+    if user_id is not None:
+        stored = await run_in_threadpool(svc.repo.chat_history, user_id, limit=8)
+        if stored:
+            history = [
+                ChatTurn(
+                    role=cast(Literal["user", "assistant"], turn["role"]), content=turn["content"]
+                )
+                for turn in stored
+            ]
     allow_llm = bool(svc.settings.chat_visitor_model or principal is not None)
     reply = await run_in_threadpool(
         svc.chat.answer,
         payload.message,
-        history=payload.history,
+        history=history,
         context=payload.context,
         allow_llm=allow_llm,
     )
+    if user_id is not None:
+        await run_in_threadpool(
+            svc.repo.append_chat_turns,
+            user_id,
+            [("user", payload.message), ("assistant", reply.answer)],
+        )
     # Model names are an internal detail; the local responder label is not.
     if reply.mode == "model" and not (principal is not None and principal.role == "admin"):
         reply = reply.model_copy(update={"model": ""})
     return reply
+
+
+@router.post("/chat/reset")
+async def chat_reset(request: Request) -> dict[str, bool]:
+    """Forget the signed-in user's stored chat memory (console Reset chat)."""
+    svc = services(request)
+    principal = _require_chat_principal(request)
+    if principal is not None and principal.role == "user" and principal.user_id is not None:
+        await run_in_threadpool(svc.repo.clear_chat_history, principal.user_id)
+    return {"cleared": True}
 
 
 @router.get("/search", response_model=SearchHit)

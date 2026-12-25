@@ -220,7 +220,8 @@ def test_unmatched_question_returns_no_citation(
 
     assert reply.grounded is False
     assert reply.citations == []
-    assert "won't guess" in reply.answer.lower()
+    # Off-topic gibberish hits the topic guardrail before any model spend.
+    assert "only help with site-safety policy" in reply.answer.lower()
 
 
 def test_model_answer_is_accepted_when_clause_ids_are_valid(
@@ -258,7 +259,7 @@ def test_photo_question_forwards_image_and_accepts_uncited_answer(
             "follow_up_questions": ["Which clauses apply to this photo?"],
         }
     )
-    tuned = settings.model_copy(update={"chat_max_tokens": 1800})
+    tuned = settings.model_copy(update={"chat_max_tokens": 5000})
     chat = make_chat(tuned, seeded_store, llm=llm)
     context = CTX.model_copy(update={"image_data_url": image_url})
     reply = chat.answer("What is happening in this photo?", context=context)
@@ -268,7 +269,7 @@ def test_photo_question_forwards_image_and_accepts_uncited_answer(
     assert reply.citations == []
     assert "ladder" in reply.answer
     assert llm.images == [image_url]
-    assert llm.max_tokens == [1800]
+    assert llm.max_tokens == [5000]
     assert "attached_image: yes" in llm.calls[0]
     assert "What is happening in this photo?" in llm.calls[0]
 

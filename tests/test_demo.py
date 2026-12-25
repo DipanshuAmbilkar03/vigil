@@ -38,6 +38,57 @@ def test_app_page_is_served(client: TestClient) -> None:
     assert "Where your data lives" not in page.text
 
 
+def test_visitor_photo_entry_points_prompt_sign_in(client: TestClient) -> None:
+    """Visitors get the sign-in dialog from every photo entry point — the
+    file picker never opens and nothing is queued for them."""
+    script = client.get("/app/app.js").text
+    assert "function photoSignInRequired()" in script
+    assert "function promptSignInForPhoto()" in script
+    assert 'openAdminDialog("Sign in to analyze a photo.", "login")' in script
+    # Home cards (upload / camera / sample) check before acting.
+    assert "if (promptSignInForPhoto()) return;" in script
+    # Backstop for drop/paste/change, and the sample loader.
+    assert "async function loadSample()" in script
+    # Label/photo controls prevent the picker opening for visitors.
+    assert "if (promptSignInForPhoto()) event.preventDefault();" in script
+
+
+def test_report_detail_uses_plain_language(client: TestClient) -> None:
+    """The opened report speaks plainly: short check wording, simple meta
+    labels, and the full clause text collapsed behind a details toggle."""
+    script = client.get("/app/app.js").text
+    assert "function friendlyRuleCheck(check)" in script
+    for friendly in (
+        "Policy clause found",
+        "Quote matches exactly",
+        "Relevant to this hazard",
+        "Severity is correct",
+        "Needs human review",
+        "AI certainty",
+        "Policy verified",
+        "Report ID",
+        '"Safety checks"',
+        "function buildDetailVerdict(report)",
+        "Needs a human check",
+        "Verified against policy",
+        '"What to do now"',
+        "numbered-actions",
+        '"Policy rule"',
+    ):
+        assert friendly in script, friendly
+    assert "citationCard(citation, { compact: true })" in script
+    styles = client.get("/app/styles.css").text
+    assert ".detail-verdict" in styles
+    assert ".numbered-actions li::before" in styles
+    # Overlay: only violating people are boxed (labelled with the issue);
+    # compliant people are counted in words, not boxed.
+    assert "function personIssueMap(result)" in script
+    assert "compliant (no issue)" in script
+    assert "with issues" in script
+    assert "report-next-step" in script
+    assert ".report-next-step" in styles
+
+
 def test_root_redirects_to_app(client: TestClient) -> None:
     response = client.get("/", follow_redirects=False)
     assert response.status_code in {302, 307, 308}

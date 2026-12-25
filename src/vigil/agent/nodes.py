@@ -17,7 +17,7 @@ from vigil.agent.prompts import ASSESSMENT_SCHEMA, SYSTEM_PROMPT, build_assess_p
 from vigil.agent.tools import build_query, enrich_citation, verify_grounding
 from vigil.config import Settings
 from vigil.llm import LLMClient, parse_json_object
-from vigil.policy_rules import SEVERITY_FLOOR, SEVERITY_ORDER
+from vigil.policy_rules import HAZARD_PRECAUTIONS, SEVERITY_FLOOR, SEVERITY_ORDER
 from vigil.rag.retriever import HybridRetriever
 from vigil.schemas import (
     SEVERITY_HINTS,
@@ -159,6 +159,10 @@ def finalize(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
         for citation in assessment.citations
         if citation.clause_id not in invalid
     ]
+    # Keep reports readable: applicable, verified clauses first, at most 3.
+    # (Stable sort preserves the model's ranking within each tier.)
+    citations.sort(key=lambda c: (not c.applicable, not c.verified, not c.quote_verified))
+    citations = citations[:3]
     grounded = bool(citations) and not invalid
 
     severity = clamp_severity(event.hazard, assessment.severity)
@@ -194,7 +198,7 @@ def finalize(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
         severity=severity,
         summary=event_summary(event),
         rationale=assessment.rationale or "No rationale returned.",
-        required_actions=_actions(assessment, grounded),
+        required_actions=_actions(assessment, grounded, event.hazard),
         citations=citations,
         camera_id=event.camera_id,
         frame_ref=event.frame_ref,
@@ -463,8 +467,15 @@ def event_summary(event: SafetyEvent) -> str:
     return f"{event.hazard_label} observed by {event.camera_id} at {when}{location}."
 
 
-def _actions(assessment: Assessment, grounded: bool) -> list[str]:
-    actions = list(assessment.required_actions)
+def _actions(assessment: Assessment, grounded: bool, hazard: HazardType) -> list[str]:
+    # The deterministic immediate precaution always leads, so the reader
+    # sees what to do right now before any model-written follow-ups.
+    precaution = HAZARD_PRECAUTIONS[hazard]
+    actions = [precaution] + [
+        action
+        for action in assessment.required_actions
+        if action.strip().lower() != precaution.lower()
+    ]
     if not grounded:
         actions.append("Route to a human reviewer before acting: no grounded citation.")
-    return actions or ["Stop work and escalate to the site supervisor."]
+    return actions

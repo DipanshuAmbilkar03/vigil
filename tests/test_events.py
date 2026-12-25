@@ -212,6 +212,44 @@ def test_negative_detection_boosts_missing_ppe_confidence() -> None:
     assert boosted.evidence["negative_detection"] == "no_helmet"
 
 
+def test_tiny_person_is_not_judged_for_missing_ppe() -> None:
+    # A distant person (height 5% of frame) with no PPE boxes and no explicit
+    # NO-* detection: too small to judge, so no PPE events — but presence in
+    # a restricted zone is still an event.
+    frame = _frame(
+        [{"label": "person", "confidence": 0.9, "bbox": [0.4, 0.5, 0.45, 0.55]}],
+        zones={"restricted-yard": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]},
+    )
+    hazards = [event.hazard for event in generate_events(frame)]
+    assert HazardType.PPE_MISSING_HELMET not in hazards
+    assert HazardType.PPE_MISSING_VEST not in hazards
+    assert HazardType.UNAUTHORIZED_ZONE in hazards
+
+
+def test_tiny_person_with_negative_detection_still_flagged() -> None:
+    frame = _frame(
+        [
+            {"label": "person", "confidence": 0.9, "bbox": [0.4, 0.5, 0.45, 0.55]},
+            {"label": "no_helmet", "confidence": 0.85, "bbox": [0.41, 0.5, 0.44, 0.53]},
+        ]
+    )
+    hazards = [event.hazard for event in generate_events(frame)]
+    assert HazardType.PPE_MISSING_HELMET in hazards
+
+
+def test_duplicate_person_boxes_are_deduped() -> None:
+    frame = _frame(
+        [
+            {"label": "person", "confidence": 0.7, "bbox": [0.1, 0.1, 0.3, 0.7]},
+            {"label": "person", "confidence": 0.95, "bbox": [0.11, 0.11, 0.3, 0.7]},
+        ]
+    )
+    events = generate_events(frame)
+    helmet_events = [e for e in events if e.hazard is HazardType.PPE_MISSING_HELMET]
+    assert len(helmet_events) == 1
+    assert helmet_events[0].confidence == pytest.approx(0.95 * 0.9)
+
+
 def test_machinery_counts_as_moving_plant_for_proximity() -> None:
     frame = _frame(
         [

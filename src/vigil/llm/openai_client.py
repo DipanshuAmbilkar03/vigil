@@ -63,6 +63,16 @@ class OpenAIClient:
             }
         try:
             response = self._client.chat.completions.create(**kwargs)
+            # Reasoning models can spend the whole budget thinking and return
+            # an empty completion with finish_reason="length". Retry once
+            # with a larger budget instead of failing the whole answer.
+            if (
+                not (response.choices[0].message.content or "")
+                and response.choices[0].finish_reason == "length"
+                and max_tokens < 16000
+            ):
+                kwargs["max_tokens"] = min(max_tokens * 2, 16000)
+                response = self._client.chat.completions.create(**kwargs)
         except Exception as exc:  # provider errors are not all the same type
             raise LLMError(f"openai completion failed: {exc}") from exc
         choice = response.choices[0]

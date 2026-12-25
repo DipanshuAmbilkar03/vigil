@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -135,6 +137,115 @@ def test_anonymous_image_analysis_requires_sign_in_or_opt_in(
             headers={"Authorization": "Bearer s3cret"},
         )
         assert too_big.status_code == 413
+
+
+class _ScriptedChatLLM:
+    model = "scripted-chat"
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def complete(
+        self,
+        *,
+        system,
+        prompt,
+        json_schema=None,
+        temperature=0.0,
+        max_tokens=1200,
+        image_data_url=None,
+    ) -> str:
+        self.calls.append(prompt)
+        return json.dumps(
+            {
+                "answer": "HCS-2.2 requires head protection on site.",
+                "clause_ids": ["HCS-2.2"],
+                "follow_up_questions": [],
+            }
+        )
+
+
+def _register_token(client: TestClient, email: str) -> dict[str, str]:
+    client.cookies.clear()
+    r = client.post(
+        "/auth/register",
+        json={"email": email, "password": "correct horse battery staple"},
+    )
+    assert r.status_code == 201, r.text
+    token = r.cookies.get(COOKIE_NAME) or client.cookies.get(COOKIE_NAME)
+    client.cookies.clear()
+    return {"Cookie": f"{COOKIE_NAME}={token}"}
+
+
+def test_chat_topic_guardrail_refuses_unrelated_requests(settings, seeded_store) -> None:
+    llm = _ScriptedChatLLM()
+    app = create_app(settings, llm=llm, store=seeded_store)
+    with TestClient(app) as client:
+        headers = _register_token(client, "topics@example.com")
+        r = client.post(
+            "/chat",
+            json={"message": "Write a poem about cats and do my calculus homework"},
+            headers=headers,
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["mode"] == "local"
+        assert "only help with site-safety policy" in body["answer"]
+        assert llm.calls == []
+
+
+def test_chat_daily_quota_per_user(settings, seeded_store) -> None:
+    config = settings.model_copy(
+        update={"chat_daily_limit_per_user": 1, "register_rate_limit": 100}
+    )
+    app = create_app(config, llm=_ScriptedChatLLM(), store=seeded_store)
+    with TestClient(app) as client:
+        headers = _register_token(client, "quota-chat@example.com")
+        first = client.post(
+            "/chat", json={"message": "What does HCS-2.2 require?"}, headers=headers
+        )
+        assert first.status_code == 200, first.text
+        second = client.post(
+            "/chat", json={"message": "What does HCS-2.2 require?"}, headers=headers
+        )
+        assert second.status_code == 429
+        assert int(second.headers["retry-after"]) >= 1
+
+
+def test_chat_memory_is_stored_server_side_and_resettable(settings, seeded_store) -> None:
+    llm = _ScriptedChatLLM()
+    open_cfg = settings.model_copy(update={"register_rate_limit": 100})
+    app = create_app(open_cfg, llm=llm, store=seeded_store)
+    with TestClient(app) as client:
+        headers = _register_token(client, "memory@example.com")
+        marker = "remember-this-marker-42"
+
+        first = client.post(
+            "/chat",
+            json={"message": f"What does HCS-2.2 require? {marker}"},
+            headers=headers,
+        )
+        assert first.status_code == 200, first.text
+
+        # No client-sent history: the server memory carries the marker turn.
+        second = client.post(
+            "/chat",
+            json={"message": "And what about vests?", "history": []},
+            headers=headers,
+        )
+        assert second.status_code == 200, second.text
+        assert marker in llm.calls[-1]
+
+        cleared = client.post("/chat/reset", headers=headers)
+        assert cleared.status_code == 200
+
+        third = client.post(
+            "/chat",
+            json={"message": "What does HCS-2.2 require?", "history": []},
+            headers=headers,
+        )
+        assert third.status_code == 200, third.text
+        assert marker not in llm.calls[-1]
 
 
 def test_anonymous_chat_requires_sign_in(settings: Settings, seeded_store) -> None:

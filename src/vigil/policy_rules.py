@@ -27,6 +27,7 @@ HAZARD_TOPICS: dict[HazardType, tuple[str, ...]] = {
         "hi vis",
         "vest",
         "reflective",
+        "warning garment",
     ),
     HazardType.PPE_MISSING_MASK: (
         "face covering",
@@ -64,6 +65,29 @@ SEVERITY_FLOOR: dict[HazardType, Severity] = {
 }
 
 SEVERITY_ORDER = [Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
+
+#: Immediate precaution per hazard. Always the first required action in a
+#: report, so the person reading it sees what to do *now* before any
+#: paperwork. Deterministic — independent of which LLM wrote the rationale.
+HAZARD_PRECAUTIONS: dict[HazardType, str] = {
+    HazardType.PPE_MISSING_HELMET: (
+        "Keep the person out of the work area until they are wearing a compliant "
+        "helmet (chin strap fastened)."
+    ),
+    HazardType.PPE_MISSING_VEST: (
+        "Provide a compliant high-visibility vest before the person continues work."
+    ),
+    HazardType.PPE_MISSING_MASK: (
+        "Move the person out of the dusty area and provide a properly fitted "
+        "face covering or respirator before work continues."
+    ),
+    HazardType.UNAUTHORIZED_ZONE: (
+        "Remove the person from the restricted zone immediately and verify their authorisation."
+    ),
+    HazardType.PEDESTRIAN_VEHICLE_PROXIMITY: (
+        "Stop work in the affected area and re-establish pedestrian and plant segregation."
+    ),
+}
 
 
 def clause_matches_hazard(hazard: HazardType, title: str, text: str) -> bool:

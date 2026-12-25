@@ -7,6 +7,7 @@ import pytest
 from vigil.agent.prompts import ASSESSMENT_SCHEMA, build_assess_prompt
 from vigil.agent.service import ComplianceAgent
 from vigil.agent.tools import build_query, quote_supported, verify_grounding
+from vigil.llm.fake import FakeLLM
 from vigil.schemas import (
     Assessment,
     Citation,
@@ -489,3 +490,13 @@ def test_provider_failure_is_isolated_in_a_multi_event_frame(retriever, settings
     assert len(failed) == 1
     assert failed[0].needs_human_review is True
     assert failed[0].citations == []
+
+
+def test_report_leads_with_deterministic_precaution(retriever, settings) -> None:
+    from vigil.policy_rules import HAZARD_PRECAUTIONS
+
+    agent = ComplianceAgent(retriever, FakeLLM(), settings, engine="pipeline")
+    report = agent.analyze(make_event())
+    assert report.required_actions[0] == HAZARD_PRECAUTIONS[HazardType.PPE_MISSING_HELMET]
+    # Citations are capped and applicable-first so reports stay readable.
+    assert len(report.citations) <= 3

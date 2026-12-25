@@ -193,6 +193,24 @@ class UserSession:
     revoked_at: int | None
 
 
+class ChatTurnRow(Base):
+    """One stored chat turn for server-side per-user conversation memory.
+
+    Only signed-in normal users get memory; rows cascade away with the user.
+    Keep the newest 50 turns per user (enforced on append).
+    """
+
+    __tablename__ = "chat_turns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
 class RateLimitHitRow(Base):
     """One rate-limit hit in the shared (DB-backed) sliding-window store.
 
@@ -716,6 +734,40 @@ class Repository:
         if oldest is None:
             return 0
         return max(1, int(oldest) + int(window_seconds) - current)
+
+    # -- chat memory (signed-in users only) ----------------------------------
+    def append_chat_turns(self, user_id: int, turns: list[tuple[str, str]]) -> None:
+        with self._session_scope() as session, session.begin():
+            for role, content in turns:
+                session.add(ChatTurnRow(user_id=user_id, role=role, content=content[:2000]))
+            session.flush()
+            keep = (
+                select(ChatTurnRow.id)
+                .where(ChatTurnRow.user_id == user_id)
+                .order_by(ChatTurnRow.id.desc())
+                .limit(50)
+                .scalar_subquery()
+            )
+            session.execute(
+                delete(ChatTurnRow).where(
+                    ChatTurnRow.user_id == user_id,
+                    ChatTurnRow.id.not_in(keep),
+                )
+            )
+
+    def chat_history(self, user_id: int, *, limit: int = 8) -> list[dict[str, str]]:
+        with self._session_scope() as session:
+            rows = session.scalars(
+                select(ChatTurnRow)
+                .where(ChatTurnRow.user_id == user_id)
+                .order_by(ChatTurnRow.id.desc())
+                .limit(limit)
+            ).all()
+            return [{"role": row.role, "content": row.content} for row in reversed(rows)]
+
+    def clear_chat_history(self, user_id: int) -> None:
+        with self._session_scope() as session, session.begin():
+            session.execute(delete(ChatTurnRow).where(ChatTurnRow.user_id == user_id))
 
     def count_reports(self, *, owner_id: int | None = None, all_owners: bool = True) -> int:
         with self._session_scope() as session:

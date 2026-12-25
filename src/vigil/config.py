@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # matters for the allow_anonymous_chat opt-in, where visitors get
     # grounded answers from the local policy responder.
     chat_visitor_model: bool = True
+    # Daily cap per signed-in user (per IP for opted-in anonymous chat);
+    # administrators/open workspace are exempt. Bounds token spend per account.
+    chat_daily_limit_per_user: int = Field(default=100, ge=1, le=100_000)
     # Failed sign-in attempts only (successful logins are never counted):
     # this many failures per identity within the window locks out further
     # attempts with 429 until the oldest failure ages out.

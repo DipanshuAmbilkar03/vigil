@@ -118,15 +118,19 @@ def web():
     settings = Settings()
     services = build_services(settings)
 
-    # First boot on a fresh volume: seed the bundled policy corpus. Later
-    # containers load the persisted index instead of re-embedding.
-    if len(services.store) == 0:
+    # Seed bundled policies once per volume schema version. Append-ingest is
+    # idempotent (chunk-id keyed upserts), so a marker bump adds any new
+    # bundled documents (e.g. OSHA extracts) without wiping policies an
+    # administrator added through the console.
+    marker = Path(DATA_DIR) / ".policies-seeded-v2"
+    if len(services.store) == 0 or not marker.exists():
         ingest_files(
             ["/root/data/policies"],
             services.store,
             services.embedder,
-            replace=True,
+            replace=False,
         )
         services.retriever.invalidate()
+        marker.write_text("v2\n", encoding="utf-8")
 
     return create_app(settings=settings, services=services)
