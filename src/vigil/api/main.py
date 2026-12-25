@@ -6,14 +6,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import make_url
 
 from vigil import __version__
 from vigil.api.deps import Services, build_services
-from vigil.api.limits import SlidingWindowLimiter
 from vigil.api.routes import router
 from vigil.config import Settings, get_settings
 from vigil.llm import LLMClient
@@ -131,15 +131,32 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = settings
-    app.state.analyze_limiter = SlidingWindowLimiter(
-        settings.analyze_rate_limit, settings.analyze_rate_window_seconds
-    )
-    app.state.login_limiter = SlidingWindowLimiter(
-        settings.login_rate_limit, settings.login_rate_window_seconds
-    )
-    app.state.chat_limiter = SlidingWindowLimiter(
-        settings.chat_rate_limit, settings.chat_rate_window_seconds
-    )
+    # Rate limiters are DB-backed (shared across containers/restarts) and
+    # built lazily per bucket in routes once services exist; see
+    # vigil.api.limits.DbSlidingWindowLimiter.
+    app.state.rate_limiters = {}
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        """422s without echoing submitted input (emails, passwords, ...).
+
+        Auth endpoints get a single generic message. Other endpoints keep
+        FastAPI's field/message shape but with the ``input``/``ctx`` values
+        stripped so request bodies never bounce back to the caller.
+        """
+        if request.url.path.startswith("/auth/"):
+            return JSONResponse(status_code=422, content={"detail": "invalid request"})
+        errors = [
+            {
+                "loc": [str(part) for part in error.get("loc", ())],
+                "msg": error.get("msg", "invalid value"),
+                "type": error.get("type", "value_error"),
+            }
+            for error in exc.errors()
+        ]
+        return JSONResponse(status_code=422, content={"detail": errors})
 
     origins = settings.cors_origins
     if "*" in origins:

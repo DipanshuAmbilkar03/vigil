@@ -2228,6 +2228,17 @@ function chatHeroElement() {
   return wrap;
 }
 
+/* The element that actually scrolls the conversation. In the workspace the
+   photo, report and chat share one column, so the analyze grid scrolls;
+   in chat-only mode the chat pane scrolls itself. */
+function chatScroller() {
+  const view = $("view-analyze");
+  if (view?.classList.contains("is-workspace")) {
+    return view.querySelector(".analyze-grid") || $("chat-scroll");
+  }
+  return $("chat-scroll");
+}
+
 function renderChat({ scroll = false } = {}) {
   const container = $("chat-messages");
   if (!container) return;
@@ -2253,7 +2264,7 @@ function renderChat({ scroll = false } = {}) {
   renderChatSuggestions();
   if (scroll) {
     requestAnimationFrame(() => {
-      const scroller = $("chat-scroll");
+      const scroller = chatScroller();
       if (!scroller) return;
       if (state.chat.pending) {
         scroller.scrollTop = scroller.scrollHeight;
@@ -2369,7 +2380,7 @@ function resetChat() {
     input.value = "";
     resizeChatInput();
   }
-  const scroller = $("chat-scroll");
+  const scroller = chatScroller();
   if (scroller) scroller.scrollTop = 0;
   updateChatSendState();
   renderChat();

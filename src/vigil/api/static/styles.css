@@ -4671,7 +4671,11 @@ textarea {
   font-size: 14.5px;
 }
 
-/* Workspace: photo and report scroll above a pinned chat composer */
+/* Workspace: one continuous chat column.
+   Photo, report, chat answers and the composer all live in a single
+   scrolling column (the grid is the only scroller); the composer sticks
+   to the bottom of that same column instead of sitting in a separate
+   pinned card that overlaps the photo/report. */
 
 .view-analyze.is-workspace {
   height: 100vh;
@@ -4695,47 +4699,36 @@ textarea {
   height: auto;
   min-height: 0;
   margin: 0;
-  padding: 0;
-  overflow: hidden;
-}
-
-.view-analyze.is-workspace .analyze-main {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 16px;
-  min-height: 0;
-  padding: 20px 24px 32px;
+  padding: 0 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
 
-.view-analyze.is-workspace .chat-card {
-  position: relative;
-  top: auto;
-  z-index: 20;
+.view-analyze.is-workspace .analyze-main {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  align-items: center;
-  gap: 0;
-  width: 100%;
-  height: auto;
+  gap: 16px;
   min-height: 0;
-  max-height: min(72dvh, 640px);
-  padding: 8px 24px 16px;
+  padding: 20px 0 4px;
   overflow: visible;
-  border: 0;
-  border-radius: 0;
-  background: var(--bg);
-  box-shadow: none;
+}
+
+.view-analyze.is-workspace .chat-card {
+  /* The card wrapper dissolves: its children (head, messages, composer)
+     become direct items of the single scrolling column. A sticky element
+     nested inside a second flex box does not pin to the scrollport bottom
+     (the composer ended up below the fold on short viewports); as a direct
+     child of the scroller it sticks reliably. */
+  display: contents;
 }
 
 .view-analyze.is-workspace .chat-card > * {
   width: 100%;
   max-width: 780px;
+  margin-inline: auto;
 }
 
 .view-analyze.is-workspace .chat-head {
@@ -4764,38 +4757,73 @@ textarea {
   display: none;
 }
 
+/* Messages flow inline in the single column: no inner scroll box, no
+   border, no separate cap — the grid above is the one scroller. */
 .view-analyze.is-workspace .chat-scroll {
-  display: none;
-  flex: 0 1 auto;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
   min-height: 0;
-  max-height: min(34dvh, 320px);
+  max-height: none;
   width: 100%;
-  margin: 0 0 10px;
-  padding: 12px 14px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  margin: 0;
+  padding: 8px 4px 6px;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .view-analyze.is-workspace .chat-card.has-conversation {
-  border-top: 1px solid var(--line);
+  border-top: 0;
 }
 
-.view-analyze.is-workspace .chat-card.has-conversation .chat-scroll {
-  display: flex;
+/* Welcome turn sits inline under the report instead of centered. */
+.view-analyze.is-workspace .chat-messages.is-empty {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  padding-bottom: 0;
 }
 
+.view-analyze.is-workspace .chat-messages.is-empty .chat-message.assistant {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  text-align: left;
+}
+
+.view-analyze.is-workspace .chat-messages.is-empty .chat-avatar {
+  width: 26px;
+  height: 26px;
+  margin-top: 0;
+  border-radius: 50%;
+}
+
+.view-analyze.is-workspace .chat-messages.is-empty .chat-message.assistant .chat-body {
+  align-items: flex-start;
+}
+
+.view-analyze.is-workspace .chat-messages.is-empty .chat-message.assistant .chat-bubble {
+  max-width: 100%;
+}
+
+/* Composer sticks to the bottom of the single scrolling column. It is a
+   solid dock (opaque background + top border): content scrolling beneath
+   it is covered cleanly instead of bleeding through a transparent fade,
+   and bottom padding keeps the box itself fully inside the page. */
 .view-analyze.is-workspace .chat-compose-wrap {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   gap: 0;
   width: 100%;
-  padding: 0;
+  padding: 12px 0 12px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: 0 -12px 24px -18px rgb(0 0 0 / 0.55);
 }
 
 .view-analyze.is-workspace .chat-composer {
@@ -4813,7 +4841,7 @@ textarea {
 .view-analyze.is-workspace .results-card {
   flex-shrink: 0;
   width: 100%;
-  max-width: 912px;
+  max-width: 780px;
   margin-right: auto;
   margin-left: auto;
   overflow: hidden;
@@ -5808,12 +5836,16 @@ textarea {
     padding: 11px 18px;
   }
 
+  .view-analyze.is-workspace .analyze-grid {
+    padding-inline: 18px;
+  }
+
   .view-analyze.is-workspace .analyze-main {
-    padding: 16px 18px 24px;
+    padding: 16px 0 4px;
   }
 
   .view-analyze.is-workspace .chat-card {
-    padding: 8px 18px 12px;
+    padding: 2px 0 12px;
   }
 
   .analyze-corner {
@@ -5904,8 +5936,8 @@ textarea {
   }
 
   .view-analyze.is-workspace .chat-scroll {
-    max-height: min(30dvh, 260px);
-    padding: 10px 12px;
+    max-height: none;
+    padding: 8px 2px 6px;
   }
 
   .view-analyze.is-workspace .chat-suggestions {
@@ -5959,8 +5991,9 @@ textarea {
 }
 
 .view-analyze.is-home .chat-card {
-  width: min(100%, 880px);
+  width: min(100%, 780px);
   height: 100%;
+  margin-inline: auto;
   padding: 0 28px;
   justify-content: flex-start;
 }

@@ -23,6 +23,23 @@ Point = tuple[float, float]
 Polygon = list[Point]
 
 
+def display_source(value: Any) -> Any:
+    """Reduce a policy ``source`` to its basename for display.
+
+    Sources are ingested from absolute server paths (e.g.
+    ``/root/data/policies/site-safety-manual.md`` on Modal); API responses
+    must never leak the filesystem layout, so every model that carries a
+    source normalises it to the file name at validation time. This covers
+    stored rows too: they are revalidated on read.
+    """
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip().replace("\\", "/").rstrip("/")
+    if not cleaned:
+        return value
+    return cleaned.rsplit("/", 1)[-1] or cleaned
+
+
 # --------------------------------------------------------------------------- #
 # perception
 # --------------------------------------------------------------------------- #
@@ -110,6 +127,11 @@ class ChunkRecord(BaseModel):
     document_status: str = ""
     synthetic: bool = False
 
+    @field_validator("source", mode="before")
+    @classmethod
+    def _basename_source(cls, value: Any) -> Any:
+        return display_source(value)
+
 
 class RetrievedChunk(ChunkRecord):
     score: float = 0.0
@@ -129,6 +151,13 @@ class IngestResult(BaseModel):
     chunks: int
     backend: str
     sources: list[str]
+
+    @field_validator("sources", mode="before")
+    @classmethod
+    def _basename_sources(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return [display_source(item) for item in value]
+        return value
 
 
 # --------------------------------------------------------------------------- #
@@ -159,6 +188,11 @@ class Citation(BaseModel):
     verified: bool = False
     quote_verified: bool = False
     applicable: bool = False
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _basename_source(cls, value: Any) -> Any:
+        return display_source(value)
 
 
 class RuleCheck(BaseModel):
@@ -223,6 +257,11 @@ class PolicyClause(BaseModel):
     synthetic: bool = False
     hazards: list[str] = Field(default_factory=list)
 
+    @field_validator("source", mode="before")
+    @classmethod
+    def _basename_source(cls, value: Any) -> Any:
+        return display_source(value)
+
 
 class PolicyDocument(BaseModel):
     title: str
@@ -233,6 +272,11 @@ class PolicyDocument(BaseModel):
     synthetic: bool = False
     clause_count: int = 0
     clauses: list[PolicyClause] = Field(default_factory=list)
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _basename_source(cls, value: Any) -> Any:
+        return display_source(value)
 
 
 class PolicyLibrary(BaseModel):

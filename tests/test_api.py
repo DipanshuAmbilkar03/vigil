@@ -27,23 +27,14 @@ def client(settings: Settings, seeded_store) -> TestClient:
 
 
 def test_health_reports_backends(client: TestClient) -> None:
-    body = client.get("/health").json()
-    assert body["status"] == "ok"
-    assert body["vector_backend"] == "memory"
-    assert body["chunks"] > 20
-    assert body["llm_backend"] == "fake"
-    assert body["llm_model"] == "fake-policy-responder"
-    assert body["detector_model"]
-    assert body["version"]
-    assert body["database_backend"] == "sqlite"
-    assert body["database_location"]
-    assert body["vector_location"]
-    assert body["policies_location"]
+    # /health is deliberately minimal: no backend, version or path details.
+    assert client.get("/health").json() == {"status": "ok"}
 
 
 def test_policies_returns_readable_library(client: TestClient) -> None:
     body = client.get("/policies").json()
-    assert body["clause_count"] == client.get("/health").json()["chunks"]
+    assert body["clause_count"] == sum(doc["clause_count"] for doc in body["documents"])
+    assert body["clause_count"] > 20
     assert body["synthetic"] is True
     assert "synthetic" in body["notice"].lower()
     assert "not statutory text" in body["notice"].lower()

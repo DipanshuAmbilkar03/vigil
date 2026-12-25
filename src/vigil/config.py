@@ -84,9 +84,16 @@ class Settings(BaseSettings):
     # analyses. Set false to close public registration.
     allow_registration: bool = True
     max_upload_mb: int = Field(default=15, ge=1, le=100)
-    # CPU-bound image previews are cheap to spam, so cap them per client.
-    analyze_rate_limit: int = Field(default=60, ge=1, le=1000)
-    analyze_rate_window_seconds: int = Field(default=300, ge=1)
+    # Image analysis is the expensive public surface (YOLO + LLM per frame), so
+    # it requires a signed-in principal by default. An open local workspace
+    # (no credentials, no accounts, env != prod) still counts as signed in.
+    # Set true only to restore anonymous previews; the anonymous quota and
+    # upload cap below then bound the free compute.
+    allow_anonymous_analyze: bool = False
+    anonymous_max_upload_mb: int = Field(default=10, ge=1, le=100)
+    analyze_timeout_seconds: float = Field(default=120.0, gt=0, le=300)
+    analyze_rate_limit: int = Field(default=20, ge=1, le=1000)
+    analyze_rate_window_seconds: int = Field(default=3600, ge=1)
     # Policy chat spends tokens when a real provider is configured; cap it per client.
     chat_rate_limit: int = Field(default=30, ge=1, le=1000)
     chat_rate_window_seconds: int = Field(default=300, ge=1)
@@ -94,8 +101,21 @@ class Settings(BaseSettings):
     # model-backed chat replies; visitors still get grounded answers from the
     # local policy responder.
     chat_visitor_model: bool = True
-    login_rate_limit: int = Field(default=10, ge=1, le=100)
+    # Failed sign-in attempts only (successful logins are never counted):
+    # this many failures per identity within the window locks out further
+    # attempts with 429 until the oldest failure ages out.
+    login_rate_limit: int = Field(default=5, ge=1, le=100)
     login_rate_window_seconds: int = Field(default=900, ge=1)
+    register_rate_limit: int = Field(default=5, ge=1, le=100)
+    register_rate_window_seconds: int = Field(default=3600, ge=1)
+    search_rate_limit: int = Field(default=120, ge=1, le=10000)
+    search_rate_window_seconds: int = Field(default=60, ge=1)
+    ingest_rate_limit: int = Field(default=10, ge=1, le=1000)
+    ingest_rate_window_seconds: int = Field(default=3600, ge=1)
+    # Saved reports per normal-user account; 0 disables the quota. There is
+    # no email verification (no mailer is configured), so this plus register
+    # throttling bounds throwaway-account abuse.
+    report_quota_per_user: int = Field(default=500, ge=0, le=100_000)
 
     @field_validator(
         "api_key",

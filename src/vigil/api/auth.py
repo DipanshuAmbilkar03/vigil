@@ -46,6 +46,47 @@ def password_matches(settings: Settings, candidate: str) -> bool:
     )
 
 
+# Small built-in deny-list of the most common passwords, rejected when a
+# password is *set* (registration). Signing in with an existing password is
+# never affected by this list.
+COMMON_PASSWORDS = frozenset(
+    {
+        "password",
+        "password1",
+        "password123",
+        "12345678",
+        "123456789",
+        "1234567890",
+        "123123123",
+        "1234567891",
+        "qwerty123",
+        "qwertyuiop",
+        "11111111",
+        "00000000",
+        "abc12345",
+        "abcd1234",
+        "letmein123",
+        "admin123",
+        "iloveyou",
+        "changeme",
+        "welcome123",
+        "football",
+        "baseball",
+        "dragon123",
+        "monkey123",
+        "sunshine",
+        "master123",
+        "shadow123",
+        "superman",
+        "trustno1",
+    }
+)
+
+
+def password_is_common(password: str) -> bool:
+    return password.strip().lower() in COMMON_PASSWORDS
+
+
 def hash_password(password: str) -> str:
     """Hash a user password with a fresh random salt and scrypt."""
     salt = secrets.token_bytes(16)

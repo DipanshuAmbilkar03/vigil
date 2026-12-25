@@ -8,6 +8,7 @@ the edge box runs YOLO and ships structured observations.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import secrets
@@ -33,16 +34,15 @@ from fastapi import (
     Path as PathParam,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy.engine import make_url
 from starlette.concurrency import run_in_threadpool
 
-from vigil import __version__
 from vigil.api.auth import (
     COOKIE_NAME,
     clear_session_cookie,
     hash_password,
     issue_session,
     issue_user_session,
+    password_is_common,
     password_matches,
     revoke_any_session,
     same_origin,
@@ -52,6 +52,7 @@ from vigil.api.auth import (
     verify_password,
 )
 from vigil.api.deps import Services
+from vigil.api.limits import DbSlidingWindowLimiter
 from vigil.config import Settings
 from vigil.db import Repository
 from vigil.policy_library import build_policy_library, hydrate_report_citations
@@ -195,11 +196,78 @@ async def read_upload(upload: UploadFile, limit_mb: int, label: str) -> bytes:
 
 
 def client_key(request: Request) -> str:
-    """Best-effort client identity for rate limiting behind a managed proxy."""
+    """Best-effort client identity for rate limiting behind a managed proxy.
+
+    Behind Modal's proxy the real client address is appended to
+    ``X-Forwarded-For`` by the platform, so the *last* hop is the one the
+    proxy actually observed; earlier entries are client-supplied and easy
+    to spoof. Fall back to ``X-Real-IP`` and then the socket peer.
+    """
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
-        return forwarded.split(",", 1)[0].strip()
+        hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+        if hops:
+            return hops[-1][:128]
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip[:128]
     return request.client.host if request.client else "unknown"
+
+
+def _rate_limiter(
+    request: Request, bucket: str, limit: int, window_seconds: int
+) -> DbSlidingWindowLimiter:
+    """Lazily build (and cache) the DB-backed limiter for a bucket."""
+    cache = getattr(request.app.state, "rate_limiters", None)
+    if cache is None:
+        cache = {}
+        request.app.state.rate_limiters = cache
+    limiter = cache.get(bucket)
+    if limiter is None or limiter.limit != limit or limiter.window_seconds != window_seconds:
+        limiter = DbSlidingWindowLimiter(
+            services(request).repo,
+            bucket=bucket,
+            limit=limit,
+            window_seconds=window_seconds,
+        )
+        cache[bucket] = limiter
+    return limiter
+
+
+def _enforce_rate_limit(
+    request: Request,
+    bucket: str,
+    limit: int,
+    window_seconds: int,
+    key: str,
+    message: str,
+) -> DbSlidingWindowLimiter:
+    limiter = _rate_limiter(request, bucket, limit, window_seconds)
+    if not limiter.allow(key):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            message,
+            headers={"Retry-After": str(limiter.retry_after(key))},
+        )
+    return limiter
+
+
+def _report_payload(report: IncidentReport, principal: Principal | None) -> dict[str, object]:
+    """Serialize a report, stripping model/trace internals for non-admins.
+
+    The console only needs ``trace.issues`` (verification notes); step
+    timings, model name, latency and attempt counts stay admin-only. All
+    citations are already path-sanitized by the schema validators.
+    """
+    payload: dict[str, object] = report.model_dump(mode="json")
+    if principal is not None and principal.role == "admin":
+        return payload
+    trace = payload.get("trace") if isinstance(payload.get("trace"), dict) else {}
+    payload["trace"] = {"issues": trace.get("issues", []) if isinstance(trace, dict) else []}
+    payload.pop("model", None)
+    payload.pop("latency_ms", None)
+    payload.pop("attempts", None)
+    return payload
 
 
 # --------------------------------------------------------------------------- #
@@ -230,15 +298,42 @@ def _normalize_email(value: str) -> str:
     return email
 
 
-def _enforce_login_limit(request: Request) -> None:
-    limiter = request.app.state.login_limiter
-    key = client_key(request)
-    if not limiter.allow(key):
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "too many sign-in attempts; try again later",
-            headers={"Retry-After": str(limiter.retry_after(key))},
-        )
+def _login_keys(request: Request, identifier: str) -> list[str]:
+    """Failed-login buckets: per IP, and per IP+identity (email/admin)."""
+    ip = client_key(request)
+    return [f"ip:{ip}", f"ip:{ip}|id:{identifier}"]
+
+
+def _enforce_failed_login_limit(request: Request, identifier: str) -> DbSlidingWindowLimiter:
+    """429 when too many *failed* attempts; successes never count."""
+    svc = services(request)
+    limiter = _rate_limiter(
+        request,
+        "login_fail",
+        svc.settings.login_rate_limit,
+        svc.settings.login_rate_window_seconds,
+    )
+    for key in _login_keys(request, identifier):
+        if not limiter.peek(key):
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "too many sign-in attempts; try again later",
+                headers={"Retry-After": str(limiter.retry_after(key))},
+            )
+    return limiter
+
+
+def _record_failed_login(
+    request: Request, limiter: DbSlidingWindowLimiter, identifier: str
+) -> None:
+    for key in _login_keys(request, identifier):
+        limiter.record(key)
+
+
+def _clear_failed_login(request: Request, limiter: DbSlidingWindowLimiter, identifier: str) -> None:
+    # Clear only this identity's failures; the IP-wide bucket decays naturally.
+    ip = client_key(request)
+    limiter.clear(f"ip:{ip}|id:{identifier}")
 
 
 @router.get("/auth/status")
@@ -274,16 +369,18 @@ def auth_login(request: Request, response: Response, payload: LoginRequest) -> d
         raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin sign-in rejected")
     svc = services(request)
     settings = svc.settings
-    _enforce_login_limit(request)
     repo = svc.repo
 
     if payload.email is not None:
         email = _normalize_email(payload.email)
+        limiter = _enforce_failed_login_limit(request, email)
         user = repo.get_user_by_email(email)
         encoded = user.password_hash if user is not None else _dummy_password_hash()
         valid = verify_password(payload.password, encoded)
         if user is None or not valid:
+            _record_failed_login(request, limiter, email)
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect email or password")
+        _clear_failed_login(request, limiter, email)
         previous = request.cookies.get(COOKIE_NAME)
         if previous:
             revoke_any_session(repo, previous)
@@ -301,8 +398,11 @@ def auth_login(request: Request, response: Response, payload: LoginRequest) -> d
             status.HTTP_400_BAD_REQUEST,
             "password sign-in is not configured; use the administrator token or a user account",
         )
+    limiter = _enforce_failed_login_limit(request, "admin")
     if not password_matches(settings, payload.password):
+        _record_failed_login(request, limiter, "admin")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect administrator password")
+    _clear_failed_login(request, limiter, "admin")
     previous = request.cookies.get(COOKIE_NAME)
     if previous:
         revoke_any_session(repo, previous)
@@ -322,7 +422,19 @@ def auth_register(
     settings = svc.settings
     if not settings.allow_registration:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "account registration is disabled")
-    _enforce_login_limit(request)
+    _enforce_rate_limit(
+        request,
+        "register",
+        settings.register_rate_limit,
+        settings.register_rate_window_seconds,
+        f"ip:{client_key(request)}",
+        "too many registration attempts; try again later",
+    )
+    if password_is_common(payload.password):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "choose a less common password",
+        )
     email = _normalize_email(payload.email)
     try:
         user = svc.repo.create_user(email, hash_password(payload.password))
@@ -360,63 +472,11 @@ def auth_me() -> dict[str, str]:
 # --------------------------------------------------------------------------- #
 # health
 # --------------------------------------------------------------------------- #
-def database_location(url: str) -> str:
-    """Return a safe, human-readable database location (never a password)."""
-    parsed = make_url(url)
-    if parsed.get_backend_name() == "sqlite":
-        database = parsed.database or "vigil.db"
-        if database in {":memory:", ""} or database.startswith("file:"):
-            return database or "in-memory"
-        return str(Path(database).expanduser().resolve())
-    host = parsed.host or "localhost"
-    port = f":{parsed.port}" if parsed.port else ""
-    return f"{host}{port}/{parsed.database or 'vigil'}"
-
-
-def local_path(value: str | Path) -> str:
-    """Resolve a local path for display without failing on odd values."""
-    try:
-        return str(Path(value).expanduser().resolve())
-    except OSError:
-        return str(value)
-
-
 @router.get("/health")
-def health(request: Request) -> dict[str, object]:
-    svc = services(request)
-    from vigil.agent.graph import LANGGRAPH_AVAILABLE
-
-    payload: dict[str, object] = {
-        "status": "ok",
-        "version": __version__,
-        "chunks": len(svc.store),
-        "vision": yolo_available(),
-        "auth_required": auth_required_for(svc.settings, svc.repo),
-    }
-    if not has_admin_access(request):
-        return payload
-
-    payload.update(
-        {
-            "env": svc.settings.env,
-            "llm_backend": svc.settings.llm_backend,
-            "llm_model": svc.agent.deps.llm.model,
-            "embedding_backend": svc.settings.embedding_backend,
-            "embedding_model": svc.settings.embedding_model,
-            "vector_backend": svc.store.backend,
-            "vector_location": (
-                local_path(svc.settings.memory_store_path)
-                if svc.store.backend == "memory"
-                else "PostgreSQL (chunks table)"
-            ),
-            "database_backend": make_url(svc.settings.database_url).get_backend_name(),
-            "database_location": database_location(svc.settings.database_url),
-            "policies_location": local_path(svc.settings.policies_dir),
-            "detector_model": Path(svc.settings.yolo_model).name,
-            "langgraph": LANGGRAPH_AVAILABLE,
-        }
-    )
-    return payload
+def health() -> dict[str, str]:
+    """Liveness probe. Deliberately minimal: no version, backend, path or
+    configuration details leave the server on this unauthenticated route."""
+    return {"status": "ok"}
 
 
 @router.get("/ready")
@@ -457,6 +517,14 @@ async def ingest(
     replace: Annotated[bool, Form()] = False,
 ) -> IngestResult:
     svc = services(request)
+    _enforce_rate_limit(
+        request,
+        "ingest",
+        svc.settings.ingest_rate_limit,
+        svc.settings.ingest_rate_window_seconds,
+        f"ip:{client_key(request)}",
+        "too many ingest requests; try again later",
+    )
     from vigil.rag.ingest import ingest_files
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -469,7 +537,10 @@ async def ingest(
         try:
             result = ingest_files(paths, svc.store, svc.embedder, replace=replace)
         except (ValueError, FileNotFoundError) as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+            # Generic message: ingest errors can embed absolute server paths.
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "could not ingest the supplied policy files"
+            ) from exc
     svc.retriever.invalidate()
     return result
 
@@ -490,25 +561,29 @@ async def chat(request: Request, payload: ChatRequest) -> ChatReply:
     bounded thumbnail of the active photo for photo questions.
     """
     svc = services(request)
-    limiter = request.app.state.chat_limiter
-    key = client_key(request)
-    if not limiter.allow(key):
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "too many chat messages; try again later",
-            headers={"Retry-After": str(limiter.retry_after(key))},
-        )
+    _enforce_rate_limit(
+        request,
+        "chat",
+        svc.settings.chat_rate_limit,
+        svc.settings.chat_rate_window_seconds,
+        f"ip:{client_key(request)}",
+        "too many chat messages; try again later",
+    )
     principal = current_principal(request)
     if principal is not None:
         _check_cookie_origin(request, principal)
     allow_llm = bool(svc.settings.chat_visitor_model or principal is not None)
-    return await run_in_threadpool(
+    reply = await run_in_threadpool(
         svc.chat.answer,
         payload.message,
         history=payload.history,
         context=payload.context,
         allow_llm=allow_llm,
     )
+    # Model names are an internal detail; the local responder label is not.
+    if reply.mode == "model" and not (principal is not None and principal.role == "admin"):
+        reply = reply.model_copy(update={"model": ""})
+    return reply
 
 
 @router.get("/search", response_model=SearchHit)
@@ -518,6 +593,14 @@ def search(
     k: Annotated[int, Query(ge=1, le=20)] = 5,
 ) -> SearchHit:
     svc = services(request)
+    _enforce_rate_limit(
+        request,
+        "search",
+        svc.settings.search_rate_limit,
+        svc.settings.search_rate_window_seconds,
+        f"ip:{client_key(request)}",
+        "too many search requests; try again later",
+    )
     return SearchHit(query=q, chunks=svc.retriever.search(q, k=k), backend=svc.store.backend)
 
 
@@ -561,45 +644,87 @@ async def analyze_image(
     file: Annotated[UploadFile, File()],
     zones: Annotated[str | None, Form()] = None,
 ) -> dict[str, object]:
-    """Public preview endpoint; only a signed-in administrator persists.
+    """Image analysis endpoint.
 
-    Visitors can try the detector without signing in, but nothing they upload
-    is written to the incident log. That keeps the demo useful without letting
-    anonymous traffic mutate the record.
+    Detection + LLM assessment is the deployment's expensive surface, so in
+    authenticated deployments it requires a signed-in principal (anonymous
+    callers get 401 and the console opens its sign-in dialog). The open
+    local workspace (no credentials/accounts) still works. Operators may
+    restore anonymous previews with ``VIGIL_ALLOW_ANONYMOUS_ANALYZE=true``;
+    those are bounded by the per-IP quota below and a 10 MB upload cap, and
+    are never persisted.
     """
     svc = services(request)
-    limiter = request.app.state.analyze_limiter
-    key = client_key(request)
-    if not limiter.allow(key):
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "too many image analyses; try again later",
-            headers={"Retry-After": str(limiter.retry_after(key))},
-        )
+    settings = svc.settings
 
     principal = current_principal(request)
     if principal is not None:
         _check_cookie_origin(request, principal)
+    elif not settings.allow_anonymous_analyze:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "sign in to analyze images",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
-    payload = await read_upload(file, svc.settings.max_upload_mb, "image")
+    rate_key = (
+        f"user:{principal.user_id}"
+        if principal is not None and principal.role == "user"
+        else f"ip:{client_key(request)}"
+    )
+    _enforce_rate_limit(
+        request,
+        "analyze",
+        settings.analyze_rate_limit,
+        settings.analyze_rate_window_seconds,
+        rate_key,
+        "too many image analyses; try again later",
+    )
+
+    # Per-user saved-report quota, checked before any expensive work.
+    quota = settings.report_quota_per_user
+    owner_id = principal.user_id if principal is not None and principal.role == "user" else None
+    if (
+        owner_id is not None
+        and quota > 0
+        and svc.repo.count_reports(owner_id=owner_id, all_owners=False) >= quota
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "saved report quota exceeded for this account",
+        )
+
+    upload_limit_mb = settings.max_upload_mb
+    if principal is None:
+        upload_limit_mb = min(upload_limit_mb, settings.anonymous_max_upload_mb)
+    payload = await read_upload(file, upload_limit_mb, "image")
     if not yolo_available():
         raise HTTPException(
             status.HTTP_501_NOT_IMPLEMENTED,
             "ultralytics is not installed; install the vision extra "
             "or post observations to /analyze",
         )
+    timeout = settings.analyze_timeout_seconds
     try:
-        prepared = await run_in_threadpool(
-            lambda: prepare_image(
-                payload,
-                max_pixels=svc.settings.max_image_pixels,
-                min_side=svc.settings.min_image_side,
-            )
+        prepared = await asyncio.wait_for(
+            run_in_threadpool(
+                lambda: prepare_image(
+                    payload,
+                    max_pixels=settings.max_image_pixels,
+                    min_side=settings.min_image_side,
+                )
+            ),
+            timeout=timeout,
         )
+    except TimeoutError:
+        raise HTTPException(
+            status.HTTP_504_GATEWAY_TIMEOUT, "image preparation timed out"
+        ) from None
     except ImageInputError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
     zone_map = load_zones_str(zones) if zones else {}
+    frame_ref = Path((file.filename or "upload").replace("\\", "/")).name or "upload"
 
     def _detect() -> FrameObservations:
         detector = svc.get_detector()
@@ -609,12 +734,14 @@ async def analyze_image(
             return detector.detect(
                 prepared.data,
                 camera_id="upload",
-                frame_ref=file.filename or "upload",
+                frame_ref=frame_ref,
                 zones=zone_map,
             )
 
     try:
-        observations = await run_in_threadpool(_detect)
+        observations = await asyncio.wait_for(run_in_threadpool(_detect), timeout=timeout)
+    except TimeoutError:
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "image analysis timed out") from None
     except DetectorError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
@@ -631,10 +758,19 @@ async def analyze_image(
         reports = [svc.agent.analyze(event) for event in events]
         return events, reports
 
-    events, reports = await run_in_threadpool(_assess)
+    try:
+        events, reports = await asyncio.wait_for(run_in_threadpool(_assess), timeout=timeout)
+    except TimeoutError:
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "image analysis timed out") from None
 
     saved = principal is not None
-    owner_id = principal.user_id if principal is not None and principal.role == "user" else None
+    if saved and owner_id is not None and quota > 0:
+        current = svc.repo.count_reports(owner_id=owner_id, all_owners=False)
+        if current + len(reports) > quota:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "saved report quota exceeded for this account",
+            )
     if saved:
 
         def _persist() -> None:
@@ -660,25 +796,25 @@ async def analyze_image(
         "warnings": list(prepared.warnings),
         "detections": [detection.model_dump() for detection in observations.detections],
         "events": [event.model_dump() for event in events],
-        "reports": [report.model_dump() for report in reports],
+        "reports": [_report_payload(report, principal) for report in reports],
     }
 
 
 # --------------------------------------------------------------------------- #
 # reports & review
 # --------------------------------------------------------------------------- #
-@router.get("/reports", response_model=list[IncidentReport])
+@router.get("/reports")
 def list_reports(
     request: Request,
     principal: Annotated[Principal, Depends(require_authenticated)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     needs_review: bool | None = None,
-) -> list[IncidentReport]:
+) -> list[dict[str, object]]:
     svc = services(request)
     owner_id, all_owners = _ownership_scope(principal)
     records = svc.store.records()
     return [
-        hydrate_report_citations(report, records)
+        _report_payload(hydrate_report_citations(report, records), principal)
         for report in svc.repo.list_reports(
             limit=limit,
             needs_review=needs_review,
@@ -702,7 +838,7 @@ def get_report(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "report not found")
     report = hydrate_report_citations(report, svc.store.records())
     return {
-        "report": report,
+        "report": _report_payload(report, principal),
         "reviews": repo.reviews_for(event_id, owner_id=owner_id, all_owners=all_owners),
     }
 

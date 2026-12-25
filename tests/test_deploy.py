@@ -129,7 +129,7 @@ def test_password_login_sets_http_only_session(settings: Settings) -> None:
         status = client.get("/auth/status").json()
         assert status["authenticated"] is True
         assert client.post("/analyze", json=OBSERVATIONS).status_code == 200
-        assert client.get("/health").json()["llm_backend"] == "fake"
+        assert client.get("/health").json() == {"status": "ok"}
 
         signed_out = client.post("/auth/logout")
         assert signed_out.status_code == 200
@@ -200,14 +200,8 @@ def test_login_is_rate_limited(settings: Settings) -> None:
 def test_public_health_hides_internals(settings: Settings) -> None:
     secured = settings.model_copy(update={"api_key": SecretStr("s3cret")})
     with make_client(secured) as client:
-        public = client.get("/health").json()
-        assert public["auth_required"] is True
-        assert "llm_backend" not in public
-        assert "database_location" not in public
-
-        admin = client.get("/health", headers=ADMIN).json()
-        assert admin["llm_backend"] == "fake"
-        assert admin["database_backend"] == "sqlite"
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/health", headers=ADMIN).json() == {"status": "ok"}
 
 
 def test_public_image_preview_does_not_persist(
@@ -216,12 +210,11 @@ def test_public_image_preview_does_not_persist(
     enable_fake_vision(monkeypatch)
     secured = settings.model_copy(update={"api_key": SecretStr("s3cret")})
     with make_client(secured) as client:
+        # Anonymous image analysis is refused in authenticated deployments.
         preview = client.post(
             "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
         )
-        assert preview.status_code == 200
-        assert preview.json()["saved"] is False
-        assert preview.json()["reports"]
+        assert preview.status_code == 401
         assert client.get("/reports").status_code == 401
         assert client.get("/reports", headers=ADMIN).json() == []
 
@@ -235,14 +228,30 @@ def test_public_image_preview_does_not_persist(
         assert len(client.get("/reports", headers=ADMIN).json()) == len(saved.json()["reports"])
 
 
+def test_anonymous_preview_opt_in_does_not_persist(
+    settings: Settings, monkeypatch, jpeg_bytes: bytes
+) -> None:
+    enable_fake_vision(monkeypatch)
+    secured = settings.model_copy(
+        update={"api_key": SecretStr("s3cret"), "allow_anonymous_analyze": True}
+    )
+    with make_client(secured) as client:
+        preview = client.post(
+            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["saved"] is False
+        assert preview.json()["reports"]
+        assert client.get("/reports", headers=ADMIN).json() == []
+
+
 def test_signed_in_preview_persists(settings: Settings, monkeypatch, jpeg_bytes: bytes) -> None:
     enable_fake_vision(monkeypatch)
     with make_client(password_settings(settings)) as client:
         preview = client.post(
             "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
         )
-        assert preview.status_code == 200
-        assert preview.json()["saved"] is False
+        assert preview.status_code == 401
 
         sign_in(client)
         saved = client.post(

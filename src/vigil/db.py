@@ -21,8 +21,10 @@ Security boundaries owned here:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -189,6 +191,23 @@ class UserSession:
     expires_at: int
     last_seen_at: int
     revoked_at: int | None
+
+
+class RateLimitHitRow(Base):
+    """One rate-limit hit in the shared (DB-backed) sliding-window store.
+
+    The deployed app database (SQLite on the Modal volume, or PostgreSQL) is
+    the counter store, so limits hold across containers/restarts instead of
+    resetting per process like the old in-memory limiter. Only a hash of the
+    client key is stored — never a raw IP or user identifier.
+    """
+
+    __tablename__ = "rate_limit_hits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    bucket: Mapped[str] = mapped_column(String(64), index=True)
+    key_hash: Mapped[str] = mapped_column(String(64), index=True)
+    hit_at: Mapped[int] = mapped_column(Integer, index=True)
 
 
 def effective_database_url(settings: Settings) -> str:
@@ -587,6 +606,123 @@ class Repository:
                 }
                 for row in rows
             ]
+
+    # -- shared rate-limit store ---------------------------------------------
+    @staticmethod
+    def _rate_key_hash(bucket: str, key: str) -> str:
+        return hashlib.sha256(f"{bucket}:{key}".encode()).hexdigest()
+
+    def _rate_prune(self, session: Session, bucket: str, cutoff: int) -> None:
+        session.execute(
+            delete(RateLimitHitRow).where(
+                RateLimitHitRow.bucket == bucket,
+                RateLimitHitRow.hit_at <= cutoff,
+            )
+        )
+
+    def rate_allow(
+        self, bucket: str, key: str, limit: int, window_seconds: int, *, now: int | None = None
+    ) -> tuple[bool, int]:
+        """Record a hit if the window has room; return (allowed, retry_after)."""
+        current = int(time.time()) if now is None else now
+        cutoff = current - int(window_seconds)
+        key_hash = self._rate_key_hash(bucket, key)
+        with self._session_scope() as session, session.begin():
+            self._rate_prune(session, bucket, cutoff)
+            row = RateLimitHitRow(bucket=bucket, key_hash=key_hash, hit_at=current)
+            session.add(row)
+            session.flush()
+            count = session.scalar(
+                select(func.count())
+                .select_from(RateLimitHitRow)
+                .where(
+                    RateLimitHitRow.bucket == bucket,
+                    RateLimitHitRow.key_hash == key_hash,
+                    RateLimitHitRow.hit_at > cutoff,
+                )
+            )
+            oldest = session.scalar(
+                select(func.min(RateLimitHitRow.hit_at)).where(
+                    RateLimitHitRow.bucket == bucket,
+                    RateLimitHitRow.key_hash == key_hash,
+                    RateLimitHitRow.hit_at > cutoff,
+                )
+            )
+            if count is not None and count > limit:
+                session.delete(row)
+                retry = max(1, int(oldest or current) + int(window_seconds) - current)
+                return False, retry
+            return True, 0
+
+    def rate_peek(
+        self, bucket: str, key: str, limit: int, window_seconds: int, *, now: int | None = None
+    ) -> tuple[bool, int]:
+        """Check the window without recording a hit (failed-login guard)."""
+        current = int(time.time()) if now is None else now
+        cutoff = current - int(window_seconds)
+        key_hash = self._rate_key_hash(bucket, key)
+        with self._session_scope() as session, session.begin():
+            self._rate_prune(session, bucket, cutoff)
+            count = session.scalar(
+                select(func.count())
+                .select_from(RateLimitHitRow)
+                .where(
+                    RateLimitHitRow.bucket == bucket,
+                    RateLimitHitRow.key_hash == key_hash,
+                    RateLimitHitRow.hit_at > cutoff,
+                )
+            )
+            if count is not None and count >= limit:
+                oldest = session.scalar(
+                    select(func.min(RateLimitHitRow.hit_at)).where(
+                        RateLimitHitRow.bucket == bucket,
+                        RateLimitHitRow.key_hash == key_hash,
+                        RateLimitHitRow.hit_at > cutoff,
+                    )
+                )
+                return False, max(1, int(oldest or current) + int(window_seconds) - current)
+            return True, 0
+
+    def rate_record(self, bucket: str, key: str, *, now: int | None = None) -> None:
+        current = int(time.time()) if now is None else now
+        key_hash = self._rate_key_hash(bucket, key)
+        with self._session_scope() as session, session.begin():
+            session.add(RateLimitHitRow(bucket=bucket, key_hash=key_hash, hit_at=current))
+
+    def rate_clear(self, bucket: str, key: str) -> None:
+        key_hash = self._rate_key_hash(bucket, key)
+        with self._session_scope() as session, session.begin():
+            session.execute(
+                delete(RateLimitHitRow).where(
+                    RateLimitHitRow.bucket == bucket,
+                    RateLimitHitRow.key_hash == key_hash,
+                )
+            )
+
+    def rate_retry_after(
+        self, bucket: str, key: str, window_seconds: int, *, now: int | None = None
+    ) -> int:
+        current = int(time.time()) if now is None else now
+        cutoff = current - int(window_seconds)
+        key_hash = self._rate_key_hash(bucket, key)
+        with self._session_scope() as session:
+            oldest = session.scalar(
+                select(func.min(RateLimitHitRow.hit_at)).where(
+                    RateLimitHitRow.bucket == bucket,
+                    RateLimitHitRow.key_hash == key_hash,
+                    RateLimitHitRow.hit_at > cutoff,
+                )
+            )
+        if oldest is None:
+            return 0
+        return max(1, int(oldest) + int(window_seconds) - current)
+
+    def count_reports(self, *, owner_id: int | None = None, all_owners: bool = True) -> int:
+        with self._session_scope() as session:
+            statement = self._owner_filter(
+                select(func.count()).select_from(ReportRow), owner_id, all_owners
+            )
+            return int(session.scalar(statement) or 0)
 
     def ping(self) -> None:
         """Cheap readiness probe for the database."""

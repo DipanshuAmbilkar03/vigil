@@ -179,10 +179,11 @@ sidebar — wordmark, search, **New image**, view navigation, policies and recen
 checks and a profile row — and a rounded composer. Before a photo is loaded,
 the canvas shows a centered headline, three photo actions (upload, site camera,
 sample frame), and a rounded pill-shaped chat composer; a frame opens a
-single-column workspace where the photo scrolls first with a clickable report
-row below it that expands into the findings and evidence, while the chat
-composer stays pinned at the bottom like a chat app. Chat turns open in a
-scrollable panel directly above that composer without moving the input. The
+single centered chat column: the annotated photo first, a clickable report
+row below it that expands into the findings and evidence, then the chat
+turns (your questions right-aligned, answers with citations below them) all
+scrolling together in that one column, with the composer stuck to the
+column's bottom edge like a chat app. The
 sidebar collapses on desktop, becomes a drawer on mobile, and holds
 **Settings** and the optional light-theme toggle. Settings
 exposes five dark palettes — Graphite (default), Midnight Navy, Deep Pine, Warm

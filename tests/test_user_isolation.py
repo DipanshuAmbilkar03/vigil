@@ -387,7 +387,7 @@ def test_production_never_opens_a_shared_workspace(settings: Settings, seeded_st
         assert client.get("/auth/me").status_code == 401
         assert client.post("/analyze", json=OBSERVATIONS).status_code == 401
         assert client.post("/analyze/events", json=[]).status_code == 401
-        assert client.get("/health").json()["auth_required"] is True
+        assert client.get("/health").json() == {"status": "ok"}
 
         token, response = register(client, "prod-user@example.com")
         assert "Secure" in response.headers["set-cookie"]

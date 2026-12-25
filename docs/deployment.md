@@ -44,14 +44,21 @@ All settings use the `VIGIL_` prefix and can live in `.env`.
 | `VIGIL_AUTH_SESSION_HOURS` | `8` | Absolute session lifetime before the console asks for the password again |
 | `VIGIL_AUTH_SESSION_IDLE_MINUTES` | `60` | Server-side idle timeout; `0` disables only the idle cap and keeps the absolute expiry |
 | `VIGIL_API_KEY` | unset | Optional automation token with the same privileges as the password |
-| `VIGIL_LOGIN_RATE_LIMIT` | `10` | Sign-in attempts allowed per client per window |
-| `VIGIL_LOGIN_RATE_WINDOW_SECONDS` | `900` | Sign-in rate-limit window length |
+| `VIGIL_LOGIN_RATE_LIMIT` | `5` | *Failed* sign-ins allowed per IP (and per IP+identity) per window; successful logins never count; counters live in the app DB (`rate_limit_hits`) |
+| `VIGIL_LOGIN_RATE_WINDOW_SECONDS` | `900` | Failed sign-in window length |
+| `VIGIL_REGISTER_RATE_LIMIT` / `VIGIL_REGISTER_RATE_WINDOW_SECONDS` | `5` / `3600` | Registration attempts per IP per window |
+| `VIGIL_SEARCH_RATE_LIMIT` / `VIGIL_SEARCH_RATE_WINDOW_SECONDS` | `120` / `60` | `GET /search` requests per IP per window |
+| `VIGIL_INGEST_RATE_LIMIT` / `VIGIL_INGEST_RATE_WINDOW_SECONDS` | `10` / `3600` | `POST /ingest` requests per IP per window |
+| `VIGIL_REPORT_QUOTA_PER_USER` | `500` | Saved reports per normal-user account (`0` disables). No email verification exists (no mailer); register throttling + this quota bound throwaway accounts |
 | `VIGIL_CORS_ORIGINS` | `*` | Comma-separated or JSON list; wildcard collapses to same-origin in production |
-| `VIGIL_MAX_UPLOAD_MB` | `15` | Applies to images and policy files; enforced while reading |
+| `VIGIL_MAX_UPLOAD_MB` | `15` | Applies to images and policy files; enforced while reading (413) |
 | `VIGIL_MAX_IMAGE_PIXELS` | `25000000` | Reject images above this pixel budget before decode |
 | `VIGIL_MIN_IMAGE_SIDE` | `480` | Emit a non-blocking low-resolution warning below this short side |
-| `VIGIL_ANALYZE_RATE_LIMIT` | `60` | Public image previews allowed per client per window |
-| `VIGIL_ANALYZE_RATE_WINDOW_SECONDS` | `300` | Rate-limit window length |
+| `VIGIL_ALLOW_ANONYMOUS_ANALYZE` | `false` | Image analysis requires sign-in; `true` restores anonymous previews (never persisted, bounded by the analyze quota + anonymous upload cap) |
+| `VIGIL_ANONYMOUS_MAX_UPLOAD_MB` | `10` | Upload cap for anonymous previews when enabled |
+| `VIGIL_ANALYZE_TIMEOUT_SECONDS` | `120` | Per-stage timeout (prepare/detect/assess) for image analysis; 504 on expiry |
+| `VIGIL_ANALYZE_RATE_LIMIT` | `20` | Image analyses allowed per client (per user when signed in) per window |
+| `VIGIL_ANALYZE_RATE_WINDOW_SECONDS` | `3600` | Rate-limit window length |
 | `VIGIL_ALLOW_REGISTRATION` | `true` | Normal accounts can self-register with an email and password (8+ chars, stored only as salted scrypt hashes) into owner-scoped private workspaces; set `false` to close public registration |
 | `VIGIL_CHAT_VISITOR_MODEL` | `true` | Visitors may use the configured model via `POST /chat`; `false` gives visitors the verified local responder and reserves model calls for signed-in accounts |
 | `VIGIL_CHAT_RATE_LIMIT` | `30` | Policy-chat messages allowed per client per window |
@@ -136,8 +143,9 @@ account dialog. Normal visitors and users can create an email/password account
 (the **Create account** tab) and sign in to their own private workspace;
 each normal account reads only its own saved photos, findings, reviews, and
 statistics, and foreign report IDs return `404`. The public policy library,
-search, local chat, and non-persisting photo previews stay available to
-visitors. Administrators unlock deployment-wide incident reads, policy
+search and local chat stay available to visitors; image analysis requires
+sign-in (set `VIGIL_ALLOW_ANONYMOUS_ANALYZE=true` to restore non-persisting
+anonymous previews). Administrators unlock deployment-wide incident reads, policy
 ingestion, saving analyses without an owner, and reviewing any report. Passwords
 are stored only as salted scrypt hashes; the password or bearer token is
 exchanged for a random opaque session token in an `HttpOnly`, `SameSite=Lax`
@@ -263,14 +271,13 @@ The deploy prints the public URL. Verify it:
 
 ```bash
 BASE=https://<workspace>--vigil-web.<region>.modal.run
-curl -s "$BASE/health" | jq '{status,version,chunks,vision,auth_required}'
+curl -s "$BASE/health" | jq
 curl -s "$BASE/ready" | jq
 curl -s -o /dev/null -w '%{http_code}\n' "$BASE/app/"
 
-# Public preview: the report is returned but not persisted.
-curl -s -X POST "$BASE/analyze/image" \
-  -F 'file=@data/samples/site-two-workers.jpg' | jq \
-  '{saved, detections: (.detections|length), reports: (.reports|length)}'
+# Anonymous image analysis is refused (401) in authenticated deployments.
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE/analyze/image" \
+  -F 'file=@data/samples/site-two-workers.jpg'
 
 # Admin write: sign in with the password, then reuse the cookie.
 curl -s -c cookies.txt -X POST "$BASE/auth/login" \
@@ -290,8 +297,9 @@ signed-in cookie or bearer token, and compare the review history.
 Notes:
 
 - `VIGIL_ADMIN_PASSWORD` and `VIGIL_SESSION_SECRET` come from the `vigil-admin`
-  Secret. Visitors keep policy browsing/search, local chat, and preview-only
-  detection; without a signed-in session or bearer token, `/reports`,
+  Secret. Visitors keep policy browsing/search and local chat; image
+  analysis requires a signed-in session (or the anonymous-preview opt-in
+  above). Without a signed-in session or bearer token, `/reports`,
   `/reports/{id}`, `/stats`, `/auth/me`, `/ingest`, `/analyze`,
   `/analyze/events`, and `/reports/{id}/review` return 401. Normal accounts can
   self-register and see only their own saved analyses; administrator routes
@@ -300,10 +308,11 @@ Notes:
   `user_sessions`, so they survive a container restart until
   expiry/revocation. Set `VIGIL_ALLOW_REGISTRATION=false` if the deployment
   should not accept public sign-ups.
-- The public `/health` response is redacted. Backend names and storage paths
-  require administrator access.
+- `/health` returns exactly `{"status": "ok"}` for every caller; no backend
+  names, versions, or storage paths are exposed.
 - In production `/docs`, `/redoc`, and `/openapi.json` are disabled, wildcard
-  CORS collapses to same-origin, and image previews are rate-limited in-process.
+  CORS collapses to same-origin, and rate limits are enforced from the
+  shared app DB (`rate_limit_hits`), not per-process memory.
   There is no LLM key on the live demo, so report prose is deterministic;
   detection, retrieval, grounding verification, severity rules, and review are
   unchanged.
@@ -411,11 +420,11 @@ What is isolated:
   been registered. A credential-free local `dev` workspace stays open only
   while zero normal accounts exist; registering the first account closes it.
   Production never opens a shared workspace.
-- **Public vs authenticated access**: visitors can still browse the shared
-  policy library and search, get grounded local chat, and run non-persisting
-  photo previews. `POST /analyze/image` persists for any signed-in principal
-  (owner-scoped for normal users, `NULL` owner for administrators); anonymous
-  previews are never written. Admin-only routes (`/ingest`, `/analyze`,
+- **Public vs authenticated access**: visitors can browse the shared policy
+  library and search and get grounded local chat. `POST /analyze/image`
+  requires a signed-in principal (owner-scoped for normal users, `NULL` owner
+  for administrators) unless `VIGIL_ALLOW_ANONYMOUS_ANALYZE=true`, in which case
+  anonymous previews run under the per-IP quota and are never written. Admin-only routes (`/ingest`, `/analyze`,
   `/analyze/events`, `/auth/me`) return `403` for normal-user sessions. Chat is
   ephemeral: `POST /chat` stores nothing, and the browser clears chat, reports,
   frames, and detail state on sign-out, account switch, or cross-tab auth
@@ -468,12 +477,12 @@ What is isolated:
 - [x] Per-user isolation: identical filenames produce owner-namespaced event IDs; cross-user report detail, review, and stats queries are denied with `404`/scoped totals; admins still see all owners
 - [x] Production fails closed without credentials; a local credential-free workspace opens only in non-prod with zero normal users and closes after the first registration
 - [x] Sessions are opaque server-side rows in `admin_sessions`/`user_sessions`: cookie HttpOnly, SameSite=Lax, Secure in production; only token hashes stored; idle/absolute expiry, logout/switch revocation, and credential-rotation invalidation for admins
-- [x] Chat history is browser-ephemeral and `POST /chat` persists nothing; photo previews are non-persisting unless signed in, and uploads are never written to disk
+- [x] Chat history is browser-ephemeral and `POST /chat` persists nothing; image analysis requires sign-in (anonymous previews only via explicit opt-in, never persisted), and uploads are never written to disk
 - [x] SQLite database and vector files are `0600`; foreign keys, `busy_timeout`, and `secure_delete` enabled per connection; vector store replaces atomically
 - [x] PostgreSQL production requires explicit TLS (`VIGIL_DATABASE_SSL_MODE` or `sslmode`); Compose requires `VIGIL_POSTGRES_PASSWORD`
 - [x] Cross-site cookie writes rejected; bearer automation stays explicit
-- [x] Sign-in rate-limited per client
-- [x] `/health` redacts backend and storage detail unless the caller is an administrator
+- [x] Failed sign-ins, registrations, chat, search, ingest, and image analysis rate-limited per client from the shared app DB, with `Retry-After` on 429
+- [x] `/health` returns exactly `{"status": "ok"}`
 - [x] `/docs`, `/redoc`, and `/openapi.json` disabled in production
 - [x] Wildcard CORS collapsed to same-origin in production
 - [x] Security headers and a restrictive CSP applied by the app
