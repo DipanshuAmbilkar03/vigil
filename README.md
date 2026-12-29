@@ -15,7 +15,7 @@ footage ──► YOLO + OpenCV ──► structured hazard event
 
 [![CI](https://github.com/DipanshuAmbilkar03/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/DipanshuAmbilkar03/vigil/actions/workflows/ci.yml)
 
-**Live demo:** <https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/>
+<!-- **Live demo:** <https://dipanshuambilkar03--vigil-web.us-east.modal.run/app/> -->
 
 ---
 
