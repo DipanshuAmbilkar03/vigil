@@ -1113,13 +1113,11 @@ function renderSessionStatus() {
     return;
   }
 
-  const reports = done.reduce((total, frame) => total + (frame.result?.reports?.length || 0), 0);
-  const previewOnly = done.some((frame) => frame.result?.saved === false);
-  const base = `${plural(done.length, "photo")} analyzed · ${plural(reports, "finding")}`;
+  // Completion is visible in the report itself; only failures get a line.
   if (failed.length) {
-    setStatus(`${base} · ${failed.length} failed`, true);
+    setStatus(`${plural(failed.length, "photo")} failed`, true);
   } else {
-    setStatus(`${base}${previewOnly ? " · preview only" : ""}`);
+    setStatus("");
   }
 }
 
@@ -1836,18 +1834,7 @@ function reportCard(report, saved = true) {
   );
   if (report.needs_human_review) top.append(el("span", "badge review", "Needs review"));
 
-  const meta = el("div", "meta-row");
-  meta.append(
-    el("span", null, report.frame_ref),
-    el("span", null, `${percent(report.confidence)} confidence`),
-    el(
-      "span",
-      report.grounded ? "verified" : "unverified",
-      report.grounded ? "Policy verified" : "Not verified",
-    ),
-  );
-
-  card.append(top, el("p", "summary", incidentSummary(report)), meta);
+  card.append(top);
 
   if (report.required_actions?.length) {
     const next = el("p", "report-next-step");
@@ -1866,11 +1853,6 @@ function reportCard(report, saved = true) {
       if (citation.verified) row.append(el("span", "flag verified", "Verified"));
       else row.append(el("span", "flag failed", "Unverified"));
       basis.append(row);
-    }
-    if (report.citations.length > 2) {
-      basis.append(
-        el("span", "report-basis-more", `+${report.citations.length - 2} more in details below`),
-      );
     }
     card.append(basis);
   }

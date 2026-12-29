@@ -1170,7 +1170,7 @@ textarea {
   max-width: 88%;
   padding: 9px 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--surface-3);
   color: var(--ink);
   font-size: 13px;
@@ -1205,6 +1205,21 @@ textarea {
   gap: 8px;
   min-width: 0;
   flex: 1 1 auto;
+  border-left: 2px solid var(--line-strong);
+  padding-left: 12px;
+}
+
+/* Small "You" tag inside the user box — reads as a labeled log entry,
+   not a chat bubble. */
+.chat-message.user .chat-bubble::before {
+  content: "You";
+  display: block;
+  margin-bottom: 3px;
+  color: var(--faint);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .chat-message.assistant .chat-bubble {
@@ -1255,7 +1270,7 @@ textarea {
   gap: 5px;
   padding: 1px 7px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: 6px;
   background: var(--surface-2);
   color: var(--muted);
   font-size: 10px;
@@ -1279,6 +1294,11 @@ textarea {
 
 .chat-mode.model::before {
   background: var(--brand);
+}
+
+/* Squared meta badges inside chat only (global badges stay pills) */
+.chat-meta-row .badge {
+  border-radius: 6px;
 }
 
 .chat-notice {
@@ -1466,7 +1486,7 @@ textarea {
 
 .chat-followups .chat-suggestion {
   padding: 5px 10px;
-  border-radius: 99px;
+  border-radius: 8px;
   border-color: var(--line-strong);
   background: var(--surface-2);
   font-size: 11px;
@@ -1512,7 +1532,7 @@ textarea {
   margin: 0 12px 6px;
   padding: 6px 6px 6px 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 22px;
+  border-radius: 14px;
   background: var(--surface-2);
 }
 
@@ -1546,7 +1566,7 @@ textarea {
   height: 36px;
   padding: 0;
   margin-bottom: 1px;
-  border-radius: 50%;
+  border-radius: 10px;
   background: var(--brand);
   border-color: var(--brand);
   color: var(--on-brand);
@@ -2087,13 +2107,13 @@ textarea {
 /* Immediate precaution, visible before any details are expanded */
 .report-next-step {
   margin: 10px 0 0;
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-left: 3px solid var(--brand);
   border-radius: 0 8px 8px 0;
   background: var(--brand-soft);
   color: var(--ink-2);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 .report-next-step strong {
@@ -2201,8 +2221,8 @@ textarea {
 }
 
 .report-details {
-  margin-top: 11px;
-  padding-top: 10px;
+  margin-top: 8px;
+  padding-top: 7px;
   border-top: 1px solid var(--line);
 }
 
@@ -2293,8 +2313,8 @@ textarea {
 .report-foot {
   display: flex;
   justify-content: flex-end;
-  margin-top: 10px;
-  padding-top: 9px;
+  margin-top: 7px;
+  padding-top: 7px;
   border-top: 1px solid var(--line);
 }
 
@@ -2899,7 +2919,7 @@ textarea {
   align-items: center;
   padding: 1px 7px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: 6px;
   background: var(--surface-2);
   color: var(--muted);
   font-size: 10px;
@@ -3654,7 +3674,7 @@ dialog.dialog::backdrop {
   flex-shrink: 0;
   padding: 1px 7px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: 6px;
   color: var(--faint);
   font-size: 9.5px;
   font-weight: 600;
@@ -4957,8 +4977,10 @@ textarea {
   background: transparent;
 }
 
+/* Keep the shield tile in the chat-only header — a small console-style
+   identity mark instead of a bare chat-app title bar. */
 .view-analyze.is-chatting .chat-mark {
-  display: none;
+  display: inline-flex;
 }
 
 .view-analyze.is-chatting .chat-context {
