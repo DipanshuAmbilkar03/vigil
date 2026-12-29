@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     # Normal users can self-register email/password accounts with isolated
     # analyses. Set false to close public registration.
     allow_registration: bool = True
+    # Optional Google OAuth ("Continue with Google"). Enabled only when both
+    # values are set. Redirect URI must be allow-listed in the Google console
+    # for each environment (local + production URLs differ).
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_redirect_uri: str | None = None
     max_upload_mb: int = Field(default=15, ge=1, le=100)
     # Image analysis is the expensive public surface (YOLO + LLM per frame), so
     # it requires a signed-in principal by default. An open local workspace
@@ -129,6 +135,9 @@ class Settings(BaseSettings):
         "api_key",
         "admin_password",
         "session_secret",
+        "google_client_secret",
+        "google_client_id",
+        "google_redirect_uri",
         "database_ssl_mode",
         "database_ssl_root_cert",
         "yolo_label_map",

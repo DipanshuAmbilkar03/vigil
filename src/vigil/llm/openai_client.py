@@ -2,9 +2,21 @@ from __future__ import annotations
 
 from typing import Any
 
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from vigil.llm.base import LLMError
+
+try:
+    from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
+
+    _RETRYABLE_ERRORS: tuple[type[Exception], ...] = (
+        APIConnectionError,
+        APITimeoutError,
+        RateLimitError,
+        InternalServerError,
+    )
+except Exception:  # pragma: no cover - openai SDK always provides these
+    _RETRYABLE_ERRORS = ()
 
 
 class OpenAIClient:
@@ -29,7 +41,15 @@ class OpenAIClient:
             client_kwargs["base_url"] = base_url
         self._client = OpenAI(**client_kwargs)
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=8), reraise=True)
+    # Retry only transient provider errors. Deterministic failures (empty
+    # completion after the length-doubling retry below, bad requests) are
+    # raised as LLMError and must not burn 3x tokens/120s timeouts.
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(min=1, max=8),
+        retry=retry_if_exception_type(_RETRYABLE_ERRORS),
+        reraise=True,
+    )
     def complete(
         self,
         *,
@@ -73,6 +93,8 @@ class OpenAIClient:
             ):
                 kwargs["max_tokens"] = min(max_tokens * 2, 16000)
                 response = self._client.chat.completions.create(**kwargs)
+        except _RETRYABLE_ERRORS:
+            raise
         except Exception as exc:  # provider errors are not all the same type
             raise LLMError(f"openai completion failed: {exc}") from exc
         choice = response.choices[0]

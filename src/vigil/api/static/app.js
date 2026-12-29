@@ -431,7 +431,20 @@ function applyAuthUi() {
   }
   access?.classList.toggle("is-admin", admin);
   access?.classList.toggle("is-user", role === "user");
+  const accountStatus = $("settings-account-status");
+  if (accountStatus) {
+    accountStatus.textContent = admin
+      ? method === "none"
+        ? "Local open workspace"
+        : "Signed in as administrator"
+      : role === "user"
+        ? `Signed in as ${email || "account"}`
+        : "Not signed in";
+  }
   for (const node of $$("[data-admin-only]")) node.hidden = !admin;
+  const googleButton = $("google-signin");
+  // Never offer Google sign-in to someone already signed in.
+  if (googleButton) googleButton.hidden = !state.auth.google || state.auth.authenticated;
   renderAdminDialog();
 }
 
@@ -442,6 +455,7 @@ function applyAuthStatus(status) {
   state.auth.admin = state.auth.authenticated && state.auth.role === "admin";
   state.auth.email = status.email || "";
   state.auth.method = status.method || "none";
+  state.auth.google = Boolean(status.google);
 }
 
 function authIdentity() {
@@ -960,11 +974,12 @@ function setSidebarCollapsed(collapsed) {
 /* Navigation                                                                  */
 /* -------------------------------------------------------------------------- */
 
-const VIEWS = ["analyze", "reports", "policies"];
+const VIEWS = ["analyze", "reports", "policies", "admin"];
 const VIEW_TITLES = {
-  analyze: "ClearCite — Frame check",
-  reports: "ClearCite — Incidents",
-  policies: "ClearCite — Policy library",
+  analyze: "ClearCite - Frame check",
+  reports: "ClearCite - Incidents",
+  policies: "ClearCite - Policy library",
+  admin: "ClearCite - Admin monitoring",
 };
 
 function readView() {
@@ -1029,6 +1044,9 @@ function showView(view) {
   }
   if (view === "policies") {
     ensurePolicyLibrary();
+  }
+  if (view === "admin") {
+    loadAdminMonitoring();
   }
 }
 
@@ -1405,6 +1423,14 @@ function renderActiveFrame() {
   }
 
   renderDetectionSummary(result.detections, result.events || []);
+  // Fresh analysis always starts with boxes visible over the original photo.
+  const overlay = $("overlay");
+  const toggle = $("overlay-toggle");
+  if (overlay) overlay.style.display = "";
+  if (toggle) {
+    toggle.textContent = "Hide boxes";
+    toggle.setAttribute("aria-pressed", "true");
+  }
   drawBoxes();
 }
 
@@ -1631,7 +1657,8 @@ function renderSessionReports() {
     let detail = "The photo was checked and every applicable rule passed.";
     if (!done.length) {
       message = "Analyzing the photo…";
-      detail = "Hazards are checked against the safety rules and cited policy.";
+      detail =
+        "Hazards are checked against the safety rules and cited policy. With the AI model this can take up to a minute.";
     } else if (active?.status === "error") {
       message = "This photo could not be analyzed.";
       detail = active.error || "Try another image.";
@@ -2357,8 +2384,9 @@ function renderChat({ scroll = false } = {}) {
   container.classList.toggle("is-hero", empty && !hasFrames);
   $("policy-chat")?.classList.toggle("has-conversation", !empty);
   if (empty) {
+    // Home shows the hero; in the workspace the photo + report speak for
+    // themselves — no welcome bubble above the conversation.
     if (!hasFrames) container.append(chatHeroElement());
-    else container.append(chatMessageElement({ role: "assistant", welcome: true, content: CHAT_WELCOME }));
   }
   for (let index = 0; index < state.chat.messages.length; index += 1) {
     const message = state.chat.messages[index];
@@ -2952,6 +2980,206 @@ async function loadReports() {
         : logEmpty(error.message || "Could not load the incident log."),
     );
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Admin monitoring (administrators only; server enforces require_admin)       */
+/* -------------------------------------------------------------------------- */
+const ACTIVITY_KIND_LABELS = {
+  login: "Sign-in",
+  login_failed: "Failed sign-in",
+  register: "Registration",
+  logout: "Sign-out",
+  analyze: "Photo analysis",
+  analyze_denied: "Blocked analysis",
+  chat: "Chat",
+  review: "Review",
+  ingest: "Ingest",
+};
+
+function activityRow(item) {
+  const row = el("div", "activity-row");
+  const main = el("div", "activity-main");
+  main.append(
+    el("span", `activity-kind kind-${item.kind}`, ACTIVITY_KIND_LABELS[item.kind] || item.kind),
+    el("span", "activity-detail", item.detail || ""),
+  );
+  const side = el("div", "activity-side");
+  side.append(
+    el("span", "activity-actor", item.actor || "unknown"),
+    el("span", "activity-time", formatTimestamp(item.created_at)),
+  );
+  row.append(main, side);
+  return row;
+}
+
+function renderAdminActivity(items) {
+  const node = $("admin-activity");
+  if (!node) return;
+  node.replaceChildren();
+  if (!items?.length) {
+    node.append(el("p", "muted", "No activity recorded yet."));
+    return;
+  }
+  for (const item of items) node.append(activityRow(item));
+}
+
+function renderAdminUsers(users) {
+  const node = $("admin-users");
+  if (!node) return;
+  $("admin-users-count").textContent = users.length ? plural(users.length, "user") : "";
+  node.replaceChildren();
+  if (!users.length) {
+    node.append(el("p", "muted", "No user accounts yet."));
+    return;
+  }
+  const table = el("table", "admin-table");
+  const head = el("tr");
+  for (const label of ["User", "Joined", "Findings", "Needs review", "Chats", "Last active", ""]) {
+    head.append(el("th", null, label));
+  }
+  table.append(el("thead", null, head));
+  const body = el("tbody");
+  for (const user of users) {
+    const row = el("tr", "admin-user-row");
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.setAttribute("aria-label", `Monitor ${user.email}`);
+    row.append(
+      el("td", "admin-user-email", user.email),
+      el("td", null, formatShortDate(user.created_at)),
+      el("td", null, String(user.reports ?? user.findings ?? 0)),
+      el("td", null, String(user.needs_review ?? 0)),
+      el("td", null, String(user.chats ?? 0)),
+      el("td", null, user.last_activity_at ? formatTimestamp(user.last_activity_at) : "—"),
+      el("td", null, "View ›"),
+    );
+    const open = () => loadAdminUserDetail(user.id);
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        open();
+      }
+    });
+    body.append(row);
+  }
+  table.append(body);
+  node.append(table);
+}
+
+function renderAdminStats(users, activity) {
+  const node = $("admin-stats");
+  if (!node) return;
+  const totalReports = users.reduce((sum, u) => sum + (u.reports ?? u.findings ?? 0), 0);
+  const totalChats = users.reduce((sum, u) => sum + (u.chats ?? 0), 0);
+  const failed = activity.filter((item) => item.kind === "login_failed").length;
+  const cards = [
+    ["Users", users.length],
+    ["Reports", totalReports],
+    ["Needs review", users.reduce((sum, u) => sum + (u.needs_review ?? 0), 0)],
+    ["Chats (stored)", totalChats],
+    ["Failed sign-ins (shown)", failed],
+  ];
+  node.replaceChildren();
+  for (const [label, value] of cards) {
+    const card = el("div", "admin-stat-card");
+    card.append(el("span", "admin-stat-value", String(value)), el("span", "admin-stat-label", label));
+    node.append(card);
+  }
+}
+
+async function loadAdminMonitoring() {
+  if (!state.auth.admin) {
+    const node = $("admin-activity");
+    if (node) node.replaceChildren(el("p", "muted", "Administrator access required."));
+    return;
+  }
+  try {
+    const kind = $("admin-kind-filter")?.value || "";
+    const query = kind ? `?kind=${encodeURIComponent(kind)}&limit=100` : "?limit=100";
+    const [usersBody, activityBody] = await Promise.all([
+      api("/admin/users"),
+      api(`/admin/activity${query}`),
+    ]);
+    const users = usersBody.users || [];
+    const activity = activityBody.activity || [];
+    renderAdminUsers(users);
+    renderAdminStats(users, activity);
+    renderAdminActivity(activity);
+  } catch (error) {
+    const node = $("admin-activity");
+    if (node) node.replaceChildren(el("p", "muted", error.message || "Could not load monitoring data."));
+  }
+}
+
+async function loadAdminUserDetail(userId) {
+  try {
+    const detail = await api(`/admin/users/${userId}`);
+    renderAdminUserDetail(detail);
+  } catch (error) {
+    toast(error.message || "Could not load user detail.", true);
+  }
+}
+
+function renderAdminUserDetail(detail) {
+  const card = $("admin-user-detail-card");
+  const body = $("admin-user-detail");
+  if (!card || !body) return;
+  const { user, activity = [], reports = [], chats = [] } = detail;
+  $("admin-user-detail-title").textContent = user.email;
+  body.replaceChildren();
+
+  const summary = el("p", "muted");
+  summary.textContent =
+    `Joined ${formatTimestamp(user.created_at)} · ${user.reports} reports · ` +
+    `${user.needs_review} needing review · ${user.chats} chat turns stored`;
+  body.append(summary);
+
+  const activitySection = el("div", "admin-detail-block");
+  activitySection.append(el("h4", null, "Recent activity"));
+  if (activity.length) {
+    for (const item of activity.slice(0, 20)) activitySection.append(activityRow(item));
+  } else {
+    activitySection.append(el("p", "muted", "No recorded activity for this user yet."));
+  }
+  body.append(activitySection);
+
+  const reportsSection = el("div", "admin-detail-block");
+  reportsSection.append(el("h4", null, "Recent reports"));
+  if (reports.length) {
+    for (const report of reports) {
+      const row = el("button", "admin-report-row");
+      row.type = "button";
+      row.append(
+        el("span", `chip ${report.severity}`, report.severity),
+        el("span", "admin-report-title", report.hazard_label || report.hazard),
+        el("span", "muted", formatShortDate(report.captured_at)),
+      );
+      if (report.needs_human_review) row.append(el("span", "badge review", "Needs review"));
+      row.addEventListener("click", () => openReport(report.event_id));
+      reportsSection.append(row);
+    }
+  } else {
+    reportsSection.append(el("p", "muted", "No reports yet."));
+  }
+  body.append(reportsSection);
+
+  const chatsSection = el("div", "admin-detail-block");
+  chatsSection.append(el("h4", null, "Recent chat"));
+  if (chats.length) {
+    for (const turn of chats.slice(-20)) {
+      const line = el("p", `admin-chat-line ${turn.role}`);
+      line.append(el("strong", null, turn.role === "user" ? "User: " : "Assistant: "));
+      line.append(document.createTextNode(String(turn.content || "").slice(0, 300)));
+      chatsSection.append(line);
+    }
+  } else {
+    chatsSection.append(el("p", "muted", "No stored chat turns for this user."));
+  }
+  body.append(chatsSection);
+  card.hidden = false;
+  card.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
 }
 
 function buildDetailMeta(report) {
@@ -3665,6 +3893,12 @@ function wireTheme() {
     syncThemeSettings();
     openDialog($("settings-dialog"));
   });
+  $("settings-account-button")?.addEventListener("click", () => {
+    closeDialog($("settings-dialog"));
+    openAdminDialog("", state.auth.authenticated ? "" : "login");
+  });
+  $("admin-refresh")?.addEventListener("click", () => loadAdminMonitoring());
+  $("admin-kind-filter")?.addEventListener("change", () => loadAdminMonitoring());
   for (const input of $$('input[name="theme-palette"]')) {
     input.addEventListener("change", () => setPalette(input.value));
     input.addEventListener("click", () => {
@@ -3894,6 +4128,15 @@ function wireAnalyze() {
     addFiles(pasted);
   });
 
+  $("overlay-toggle")?.addEventListener("click", () => {
+    const overlay = $("overlay");
+    const toggle = $("overlay-toggle");
+    if (!overlay || !toggle) return;
+    const hide = overlay.style.display !== "none";
+    overlay.style.display = hide ? "none" : "";
+    toggle.textContent = hide ? "Show boxes" : "Hide boxes";
+    toggle.setAttribute("aria-pressed", String(!hide));
+  });
   sample.addEventListener("click", loadSample);
   $("dropzone-pick")?.addEventListener("click", () => {
     if (!promptSignInForPhoto()) input.click();
@@ -3998,6 +4241,9 @@ function initAuth() {
   $("account-form")?.addEventListener("submit", signInAccount);
   $("register-form")?.addEventListener("submit", registerAccount);
   $("admin-signout")?.addEventListener("click", signOut);
+  $("google-signin")?.addEventListener("click", () => {
+    window.location.href = "/auth/google/login";
+  });
   $("admin-password")?.addEventListener("input", () => setAdminStatus(""));
   $("account-password")?.addEventListener("input", () => setFormStatus("account-status", ""));
   $("account-email")?.addEventListener("input", () => setFormStatus("account-status", ""));
@@ -4044,6 +4290,14 @@ async function init() {
 
   if (new URLSearchParams(window.location.search).has("sample")) {
     loadSample();
+  }
+
+  if (new URLSearchParams(window.location.search).get("auth_error") === "google") {
+    openAdminDialog(
+      "Google sign-in failed or was cancelled. Please try again or sign in with your email.",
+      "login",
+    );
+    history.replaceState(null, "", window.location.pathname + window.location.hash);
   }
 }
 

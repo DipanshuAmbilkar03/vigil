@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ClearCite — Frame check</title>
+    <title>ClearCite - Frame check</title>
     <meta
       name="description"
       content="Review site photos for safety hazards, check the policy behind every finding, and keep a reviewable incident record."
@@ -194,6 +194,10 @@
             <svg class="icon"><use href="#i-book"></use></svg>
             <span>Policy library</span>
           </a>
+          <a class="nav-item" href="#admin" data-view="admin" data-admin-only hidden>
+            <svg class="icon"><use href="#i-shield-check"></use></svg>
+            <span>Admin monitoring</span>
+          </a>
         </nav>
 
         <section class="sidebar-section" aria-labelledby="sidebar-saved-label">
@@ -247,9 +251,6 @@
 
         <main id="main-content" class="page-content">
           <section id="view-analyze" class="view view-analyze is-home" aria-labelledby="analyze-title">
-            <span class="analyze-corner" title="Processed locally" aria-hidden="true">
-              <svg class="icon"><use href="#i-lock"></use></svg>
-            </span>
             <header class="page-head analyze-head">
               <div class="page-heading">
                 <h1 id="analyze-title">Frame check</h1>
@@ -305,6 +306,9 @@
                         <svg class="icon"><use href="#i-photo"></use></svg>
                         Add another photo
                       </label>
+                      <button id="overlay-toggle" class="btn btn-secondary btn-sm" type="button" aria-pressed="true">
+                        Hide boxes
+                      </button>
                     </figcaption>
                   </figure>
 
@@ -508,6 +512,70 @@
               </div>
             </section>
           </section>
+
+          <section id="view-admin" class="view" aria-labelledby="admin-monitor-title" hidden>
+            <header class="page-head">
+              <div class="page-heading">
+                <h1 id="admin-monitor-title">Admin monitoring</h1>
+                <p id="admin-monitor-summary" class="page-summary">Users, uploads, chats and sign-ins across the workspace.</p>
+              </div>
+              <div class="page-actions">
+                <button id="admin-refresh" class="btn btn-secondary" type="button">
+                  <svg class="icon"><use href="#i-refresh"></use></svg>
+                  Refresh
+                </button>
+              </div>
+            </header>
+
+            <div id="admin-stats" class="admin-stats"></div>
+
+            <section class="card app-card" aria-labelledby="admin-users-title">
+              <div class="panel-head">
+                <div class="panel-title">
+                  <h2 id="admin-users-title">Users</h2>
+                  <span id="admin-users-count" class="panel-meta"></span>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div id="admin-users" class="admin-users">
+                  <p class="muted">Loading users…</p>
+                </div>
+              </div>
+            </section>
+
+            <section id="admin-user-detail-card" class="card app-card" aria-labelledby="admin-user-detail-title" hidden>
+              <div class="panel-head">
+                <div class="panel-title">
+                  <h2 id="admin-user-detail-title">User detail</h2>
+                </div>
+              </div>
+              <div class="panel-body" id="admin-user-detail"></div>
+            </section>
+
+            <section class="card app-card" aria-labelledby="admin-activity-title">
+              <div class="panel-head">
+                <div class="panel-title">
+                  <h2 id="admin-activity-title">Activity history</h2>
+                  <span class="panel-meta">Sign-ins, uploads, chats, reviews, ingests</span>
+                </div>
+                <select id="admin-kind-filter" aria-label="Filter activity by type">
+                  <option value="">All activity</option>
+                  <option value="login">Sign-ins</option>
+                  <option value="login_failed">Failed sign-ins</option>
+                  <option value="register">Registrations</option>
+                  <option value="analyze">Photo analyses</option>
+                  <option value="chat">Chats</option>
+                  <option value="review">Reviews</option>
+                  <option value="ingest">Ingests</option>
+                </select>
+              </div>
+              <div class="panel-body">
+                <div id="admin-activity" class="admin-activity">
+                  <p class="muted">Loading activity…</p>
+                </div>
+              </div>
+            </section>
+          </section>
         </main>
       </div>
     </div>
@@ -544,6 +612,10 @@
           <button id="auth-tab-register" class="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel-register" data-auth-tab="register">Create account</button>
           <button id="auth-tab-admin" class="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel-admin" data-auth-tab="admin">Admin</button>
         </div>
+        <button id="google-signin" class="btn btn-secondary google-signin" type="button" hidden>
+          <svg class="google-g" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.9-.1-1.5-.3-2.2H12v4.3h6.5c-.1 1.1-.8 2.7-2.4 3.8l3.7 2.9c2.2-2.1 3.7-5.1 3.7-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.7-2.9c-1 .7-2.4 1.2-4.2 1.2-3.2 0-5.9-2.2-6.9-5.1L1.3 17.2C3.3 21.2 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.1 14.3c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.3 6.8C.5 8.4 0 10.1 0 12s.5 3.6 1.3 5.2l3.8-2.9z"/><path fill="#EA4335" d="M12 4.7c1.8 0 3 .8 3.7 1.4l3.3-3.2C17.9 1.1 15.2 0 12 0 7.3 0 3.3 2.8 1.3 6.8l3.8 2.9c1-2.9 3.7-5 6.9-5z"/></svg>
+          Continue with Google
+        </button>
         <section id="auth-panel-login" class="auth-panel" role="tabpanel" aria-labelledby="auth-tab-login">
           <p class="help-text">Sign in to save checks. Each account keeps its own photos, findings, and chat private.</p>
           <form id="account-form" class="admin-form">
@@ -592,6 +664,18 @@
         </button>
       </div>
       <div class="dialog-body">
+        <section class="settings-section" aria-labelledby="settings-account-title">
+          <div class="settings-section-head">
+            <h3 id="settings-account-title">Account &amp; access</h3>
+            <p class="help-text">Sign in to analyze photos, chat, and save your checks to your private workspace.</p>
+          </div>
+          <div class="settings-account-row">
+            <span id="settings-account-status" class="settings-account-status">Not signed in</span>
+            <button id="settings-account-button" class="btn btn-secondary btn-sm" type="button">
+              Account &amp; access
+            </button>
+          </div>
+        </section>
         <section class="settings-section" aria-labelledby="settings-appearance-title">
           <div class="settings-section-head">
             <h3 id="settings-appearance-title">Appearance</h3>

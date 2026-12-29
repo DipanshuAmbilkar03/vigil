@@ -156,7 +156,9 @@ class UserRow(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    # OAuth-only accounts store an unusable sentinel here (never verifiable).
     password_hash: Mapped[str] = mapped_column(Text)
+    google_sub: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
@@ -167,6 +169,7 @@ class User:
     id: int
     email: str
     password_hash: str
+    google_sub: str | None = None
 
 
 class UserSessionRow(Base):
@@ -208,6 +211,29 @@ class ChatTurnRow(Base):
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class ActivityEventRow(Base):
+    """One monitored action for the admin-only monitoring view.
+
+    Written by the routes for sign-ins (success and failure), registrations,
+    photo analyses, chats, reviews and ingests. ``actor_user_id`` is set for
+    normal-user actions; administrators use the ``admin`` label and denied
+    anonymous attempts carry a hashed-IP label (never a raw address).
+    """
+
+    __tablename__ = "activity_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    actor_label: Mapped[str] = mapped_column(String(254), default="")
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    detail: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
     )
 
 
@@ -309,9 +335,22 @@ def _ensure_event_ownership_column(engine: Engine) -> None:
         )
 
 
+def _ensure_user_oauth_column(engine: Engine) -> None:
+    """Add ``users.google_sub`` to databases created before Google sign-in."""
+    columns = {column["name"] for column in inspect(engine).get_columns("users")}
+    if "google_sub" in columns:
+        return
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(128)"))
+        connection.execute(
+            text("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_google_sub ON users (google_sub)")
+        )
+
+
 def init_db(engine: Engine) -> None:
     Base.metadata.create_all(engine)
     _ensure_event_ownership_column(engine)
+    _ensure_user_oauth_column(engine)
     _secure_sqlite_files(engine.url.render_as_string(hide_password=False), create=False)
 
 
@@ -396,28 +435,67 @@ class Repository:
             )
 
     # -- users & user sessions ----------------------------------------------
-    def create_user(self, email: str, password_hash: str) -> User:
+    def create_user(self, email: str, password_hash: str, *, google_sub: str | None = None) -> User:
         with self._session_scope() as session, session.begin():
-            row = UserRow(email=email, password_hash=password_hash)
+            row = UserRow(email=email, password_hash=password_hash, google_sub=google_sub)
             session.add(row)
             try:
                 session.flush()
             except IntegrityError as exc:
                 raise ValueError("email already registered") from exc
-            return User(id=row.id, email=row.email, password_hash=row.password_hash)
+            return User(
+                id=row.id,
+                email=row.email,
+                password_hash=row.password_hash,
+                google_sub=row.google_sub,
+            )
 
     def get_user_by_email(self, email: str) -> User | None:
         with self._session_scope() as session:
             row = session.scalar(select(UserRow).where(UserRow.email == email))
             return (
-                User(id=row.id, email=row.email, password_hash=row.password_hash) if row else None
+                User(
+                    id=row.id,
+                    email=row.email,
+                    password_hash=row.password_hash,
+                    google_sub=row.google_sub,
+                )
+                if row
+                else None
             )
+
+    def get_user_by_google_sub(self, google_sub: str) -> User | None:
+        with self._session_scope() as session:
+            row = session.scalar(select(UserRow).where(UserRow.google_sub == google_sub))
+            return (
+                User(
+                    id=row.id,
+                    email=row.email,
+                    password_hash=row.password_hash,
+                    google_sub=row.google_sub,
+                )
+                if row
+                else None
+            )
+
+    def link_google_sub(self, user_id: int, google_sub: str) -> None:
+        with self._session_scope() as session, session.begin():
+            row = session.get(UserRow, user_id)
+            if row is not None:
+                row.google_sub = google_sub
 
     def get_user(self, user_id: int) -> User | None:
         with self._session_scope() as session:
             row = session.get(UserRow, user_id)
             return (
-                User(id=row.id, email=row.email, password_hash=row.password_hash) if row else None
+                User(
+                    id=row.id,
+                    email=row.email,
+                    password_hash=row.password_hash,
+                    google_sub=row.google_sub,
+                )
+                if row
+                else None
             )
 
     def user_count(self) -> int:
@@ -768,6 +846,119 @@ class Repository:
     def clear_chat_history(self, user_id: int) -> None:
         with self._session_scope() as session, session.begin():
             session.execute(delete(ChatTurnRow).where(ChatTurnRow.user_id == user_id))
+
+    # -- admin monitoring ------------------------------------------------------
+    def record_activity(
+        self,
+        *,
+        actor_user_id: int | None,
+        actor_label: str,
+        kind: str,
+        detail: str = "",
+    ) -> None:
+        with self._session_scope() as session, session.begin():
+            session.add(
+                ActivityEventRow(
+                    actor_user_id=actor_user_id,
+                    actor_label=actor_label[:254],
+                    kind=kind[:32],
+                    detail=detail[:500],
+                )
+            )
+
+    def list_activity(
+        self,
+        *,
+        user_id: int | None = None,
+        kind: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        with self._session_scope() as session:
+            statement = select(ActivityEventRow, UserRow.email).outerjoin(
+                UserRow, UserRow.id == ActivityEventRow.actor_user_id
+            )
+            if user_id is not None:
+                statement = statement.where(ActivityEventRow.actor_user_id == user_id)
+            if kind:
+                statement = statement.where(ActivityEventRow.kind == kind)
+            rows = session.execute(
+                statement.order_by(ActivityEventRow.id.desc()).limit(limit)
+            ).all()
+            return [
+                {
+                    "id": row.id,
+                    "actor_user_id": row.actor_user_id,
+                    "actor": email or row.actor_label or "unknown",
+                    "kind": row.kind,
+                    "detail": row.detail,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row, email in rows
+            ]
+
+    def admin_user_summaries(self) -> list[dict[str, Any]]:
+        with self._session_scope() as session:
+            users = session.scalars(select(UserRow).order_by(UserRow.id)).all()
+            summaries: list[dict[str, Any]] = []
+            for user in users:
+                events_count = session.scalar(
+                    select(func.count()).select_from(EventRow).where(EventRow.owner_id == user.id)
+                )
+                reports_count = session.scalar(
+                    select(func.count())
+                    .select_from(ReportRow)
+                    .join(EventRow, EventRow.event_id == ReportRow.event_id)
+                    .where(EventRow.owner_id == user.id)
+                )
+                needs_review = session.scalar(
+                    select(func.count())
+                    .select_from(ReportRow)
+                    .join(EventRow, EventRow.event_id == ReportRow.event_id)
+                    .where(
+                        EventRow.owner_id == user.id,
+                        ReportRow.needs_human_review.is_(True),
+                    )
+                )
+                chats_count = session.scalar(
+                    select(func.count())
+                    .select_from(ChatTurnRow)
+                    .where(ChatTurnRow.user_id == user.id)
+                )
+                last_activity = session.scalar(
+                    select(func.max(ActivityEventRow.created_at)).where(
+                        ActivityEventRow.actor_user_id == user.id
+                    )
+                )
+                summaries.append(
+                    {
+                        "id": user.id,
+                        "email": user.email,
+                        "created_at": user.created_at.isoformat(),
+                        "findings": int(events_count or 0),
+                        "reports": int(reports_count or 0),
+                        "needs_review": int(needs_review or 0),
+                        "chats": int(chats_count or 0),
+                        "last_activity_at": last_activity.isoformat() if last_activity else None,
+                    }
+                )
+            return summaries
+
+    def admin_user_chats(self, user_id: int, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self._session_scope() as session:
+            rows = session.scalars(
+                select(ChatTurnRow)
+                .where(ChatTurnRow.user_id == user_id)
+                .order_by(ChatTurnRow.id.desc())
+                .limit(limit)
+            ).all()
+            return [
+                {
+                    "role": row.role,
+                    "content": row.content,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row in reversed(rows)
+            ]
 
     def count_reports(self, *, owner_id: int | None = None, all_owners: bool = True) -> int:
         with self._session_scope() as session:

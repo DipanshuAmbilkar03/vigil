@@ -9,7 +9,10 @@ the edge box runs YOLO and ships structured observations.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
+import logging
 import re
 import secrets
 import tempfile
@@ -17,7 +20,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, cast
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import (
     APIRouter,
     Depends,
@@ -33,11 +38,13 @@ from fastapi import (
 from fastapi import (
     Path as PathParam,
 )
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from vigil.api.auth import (
     COOKIE_NAME,
+    OAUTH_NO_PASSWORD_HASH,
     clear_session_cookie,
     hash_password,
     issue_session,
@@ -72,6 +79,7 @@ from vigil.vision.events import generate_events
 from vigil.vision.image_input import ImageInputError, prepare_image
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def services(request: Request) -> Services:
@@ -253,6 +261,41 @@ def _enforce_rate_limit(
     return limiter
 
 
+def _actor_label(request: Request, principal: Principal | None) -> str:
+    if principal is not None and principal.role == "user":
+        return principal.email or "user"
+    if principal is not None:
+        return "admin"
+    # Anonymous/denied attempts: correlate by hashed IP, never store raw IPs.
+    digest = hashlib.sha256(client_key(request).encode()).hexdigest()[:8]
+    return f"anonymous-{digest}"
+
+
+def _record_activity(
+    request: Request,
+    *,
+    kind: str,
+    detail: str = "",
+    principal: Principal | None = None,
+    user_id: int | None = None,
+    label: str | None = None,
+) -> None:
+    """Best-effort audit write for the admin monitoring view."""
+    try:
+        resolved = principal if principal is not None else current_principal(request)
+        actor_user_id = user_id
+        if actor_user_id is None and resolved is not None and resolved.role == "user":
+            actor_user_id = resolved.user_id
+        services(request).repo.record_activity(
+            actor_user_id=actor_user_id,
+            actor_label=label or _actor_label(request, resolved),
+            kind=kind,
+            detail=detail,
+        )
+    except Exception:  # audit must never break the request it records
+        logger.warning("activity recording failed for kind=%s", kind, exc_info=True)
+
+
 def _report_payload(report: IncidentReport, principal: Principal | None) -> dict[str, object]:
     """Serialize a report, stripping model/trace internals for non-admins.
 
@@ -356,6 +399,7 @@ def auth_status(request: Request) -> dict[str, object]:
         "required": required,
         "authenticated": principal is not None,
         "method": method,
+        "google": _google_enabled(settings),
     }
     if principal is not None and principal.role == "user":
         body["role"] = "user"
@@ -380,8 +424,22 @@ def auth_login(request: Request, response: Response, payload: LoginRequest) -> d
         valid = verify_password(payload.password, encoded)
         if user is None or not valid:
             _record_failed_login(request, limiter, email)
+            _record_activity(
+                request,
+                kind="login_failed",
+                detail=f"failed sign-in for {email}",
+                user_id=user.id if user is not None else None,
+                label=email,
+            )
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect email or password")
         _clear_failed_login(request, limiter, email)
+        _record_activity(
+            request,
+            kind="login",
+            detail="signed in",
+            user_id=user.id,
+            label=user.email,
+        )
         previous = request.cookies.get(COOKIE_NAME)
         if previous:
             revoke_any_session(repo, previous)
@@ -402,8 +460,15 @@ def auth_login(request: Request, response: Response, payload: LoginRequest) -> d
     limiter = _enforce_failed_login_limit(request, "admin")
     if not password_matches(settings, payload.password):
         _record_failed_login(request, limiter, "admin")
+        _record_activity(
+            request,
+            kind="login_failed",
+            detail="failed administrator sign-in",
+            label="admin",
+        )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect administrator password")
     _clear_failed_login(request, limiter, "admin")
+    _record_activity(request, kind="login", detail="administrator signed in", label="admin")
     previous = request.cookies.get(COOKIE_NAME)
     if previous:
         revoke_any_session(repo, previous)
@@ -446,6 +511,13 @@ def auth_register(
         revoke_any_session(svc.repo, previous)
     token, max_age = issue_user_session(settings, svc.repo, user.id)
     set_session_cookie(settings, response, token, max_age)
+    _record_activity(
+        request,
+        kind="register",
+        detail="created account",
+        user_id=user.id,
+        label=user.email,
+    )
     return {
         "authenticated": True,
         "role": "user",
@@ -459,6 +531,8 @@ def auth_logout(request: Request, response: Response) -> dict[str, bool]:
     if not same_origin(request):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin logout rejected")
     svc = services(request)
+    principal = current_principal(request)
+    _record_activity(request, kind="logout", detail="signed out", principal=principal)
     revoke_any_session(svc.repo, request.cookies.get(COOKIE_NAME))
     clear_session_cookie(response, svc.settings)
     return {"authenticated": False}
@@ -468,6 +542,173 @@ def auth_logout(request: Request, response: Response) -> dict[str, bool]:
 def auth_me() -> dict[str, str]:
     """Confirm administrator access without exposing configuration."""
     return {"role": "admin"}
+
+
+# --------------------------------------------------------------------------- #
+# Google OAuth (optional; enabled by VIGIL_GOOGLE_CLIENT_ID/SECRET)
+# --------------------------------------------------------------------------- #
+_GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+# Token introspection on the same host as the token endpoint. (The classic
+# openid.net/connect userinfo URL returns 404 from Google today, and
+# www.googleapis.com can be unreachable/slow from some networks; tokeninfo
+# returns the same sub/email/email_verified claims for a fresh token.)
+_GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+_OAUTH_STATE_COOKIE = "vigil_oauth_state"
+_OAUTH_VERIFIER_COOKIE = "vigil_oauth_verifier"
+
+
+def _google_enabled(settings: Settings) -> bool:
+    return bool(settings.google_client_id and settings.google_client_secret)
+
+
+def _google_redirect_uri(request: Request, settings: Settings) -> str:
+    if settings.google_redirect_uri:
+        return settings.google_redirect_uri
+    return str(request.url_for("auth_google_callback"))
+
+
+def _oauth_error_redirect() -> RedirectResponse:
+    response = RedirectResponse("/app/?auth_error=google#analyze", status_code=302)
+    for name in (_OAUTH_STATE_COOKIE, _OAUTH_VERIFIER_COOKIE):
+        response.delete_cookie(name, path="/auth/google")
+    return response
+
+
+@router.get("/auth/google/login", name="auth_google_login")
+def google_login(request: Request) -> RedirectResponse:
+    """Start Google sign-in (authorization code + PKCE + CSRF state)."""
+    svc = services(request)
+    settings = svc.settings
+    if not _google_enabled(settings):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "google sign-in is not configured")
+    state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(64)
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    )
+    query = urlencode(
+        {
+            "client_id": settings.google_client_id or "",
+            "redirect_uri": _google_redirect_uri(request, settings),
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "prompt": "select_account",
+            "access_type": "online",
+        }
+    )
+    response = RedirectResponse(f"{_GOOGLE_AUTH_URL}?{query}", status_code=302)
+    for name, value in ((_OAUTH_STATE_COOKIE, state), (_OAUTH_VERIFIER_COOKIE, verifier)):
+        response.set_cookie(
+            name,
+            value,
+            max_age=600,
+            httponly=True,
+            secure=settings.env == "prod",
+            samesite="lax",
+            path="/auth/google",
+        )
+    return response
+
+
+@router.get("/auth/google/callback", name="auth_google_callback")
+def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """Exchange the Google code, find/link/create the account, sign in."""
+    svc = services(request)
+    settings = svc.settings
+    if not _google_enabled(settings) or error or not code:
+        return _oauth_error_redirect()
+    expected_state = request.cookies.get(_OAUTH_STATE_COOKIE, "")
+    verifier = request.cookies.get(_OAUTH_VERIFIER_COOKIE, "")
+    if not expected_state or not state or not secrets.compare_digest(state, expected_state):
+        return _oauth_error_redirect()
+    if not verifier:
+        return _oauth_error_redirect()
+    try:
+        token_response = httpx.post(
+            _GOOGLE_TOKEN_URL,
+            data={
+                "code": code,
+                "client_id": settings.google_client_id or "",
+                "client_secret": (
+                    settings.google_client_secret.get_secret_value()
+                    if settings.google_client_secret
+                    else ""
+                ),
+                "redirect_uri": _google_redirect_uri(request, settings),
+                "grant_type": "authorization_code",
+                "code_verifier": verifier,
+            },
+            timeout=15,
+        )
+        token_response.raise_for_status()
+        access_token = token_response.json().get("access_token")
+        if not access_token:
+            return _oauth_error_redirect()
+        userinfo_response = httpx.get(
+            _GOOGLE_TOKENINFO_URL,
+            params={"access_token": access_token},
+            timeout=15,
+        )
+        userinfo_response.raise_for_status()
+        info = userinfo_response.json()
+    except Exception as exc:
+        detail = type(exc).__name__
+        if isinstance(exc, httpx.HTTPStatusError):
+            body = (exc.response.text or "")[:200]
+            detail = f"{type(exc).__name__} status={exc.response.status_code} body={body!r}"
+        logger.warning("google oauth exchange failed: %s", detail)
+        return _oauth_error_redirect()
+
+    # Tokeninfo echoes the audience; it must be our own client.
+    if info.get("aud") and info.get("aud") != settings.google_client_id:
+        return _oauth_error_redirect()
+    sub = str(info.get("sub") or "")
+    email_raw = str(info.get("email") or "")
+    verified = info.get("email_verified") is True or info.get("email_verified") == "true"
+    if not sub or not email_raw or not verified:
+        return _oauth_error_redirect()
+    try:
+        email = _normalize_email(email_raw)
+    except HTTPException:
+        return _oauth_error_redirect()
+
+    repo = svc.repo
+    user = repo.get_user_by_google_sub(sub)
+    if user is None:
+        existing = repo.get_user_by_email(email)
+        if existing is not None:
+            repo.link_google_sub(existing.id, sub)
+            user = repo.get_user(existing.id)
+        else:
+            user = repo.create_user(email, OAUTH_NO_PASSWORD_HASH, google_sub=sub)
+    if user is None:  # pragma: no cover - defensive
+        return _oauth_error_redirect()
+
+    previous = request.cookies.get(COOKIE_NAME)
+    if previous:
+        revoke_any_session(repo, previous)
+    token, max_age = issue_user_session(settings, repo, user.id)
+    response = RedirectResponse("/app/#analyze", status_code=302)
+    set_session_cookie(settings, response, token, max_age)
+    for name in (_OAUTH_STATE_COOKIE, _OAUTH_VERIFIER_COOKIE):
+        response.delete_cookie(name, path="/auth/google")
+    _record_activity(
+        request,
+        kind="login",
+        detail="signed in with Google",
+        user_id=user.id,
+        label=user.email,
+    )
+    return response
 
 
 # --------------------------------------------------------------------------- #
@@ -543,6 +784,13 @@ async def ingest(
                 status.HTTP_400_BAD_REQUEST, "could not ingest the supplied policy files"
             ) from exc
     svc.retriever.invalidate()
+    _record_activity(
+        request,
+        kind="ingest",
+        detail=f"ingested {result.files} files · {result.chunks} clauses"
+        + (" (replaced corpus)" if replace else ""),
+        label="admin",
+    )
     return result
 
 
@@ -626,6 +874,15 @@ async def chat(request: Request, payload: ChatRequest) -> ChatReply:
             user_id,
             [("user", payload.message), ("assistant", reply.answer)],
         )
+    _record_activity(
+        request,
+        kind="chat",
+        detail=(
+            f"chat · {len(payload.message)} chars · {reply.mode}"
+            + (" · grounded" if reply.grounded else "")
+        ),
+        principal=principal,
+    )
     # Model names are an internal detail; the local responder label is not.
     if reply.mode == "model" and not (principal is not None and principal.role == "admin"):
         reply = reply.model_copy(update={"model": ""})
@@ -717,6 +974,12 @@ async def analyze_image(
     if principal is not None:
         _check_cookie_origin(request, principal)
     elif not settings.allow_anonymous_analyze:
+        _record_activity(
+            request,
+            kind="analyze_denied",
+            detail=f"anonymous analysis attempt ({file.filename or 'upload'})",
+            label=_actor_label(request, None),
+        )
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "sign in to analyze images",
@@ -805,17 +1068,27 @@ async def analyze_image(
         f"user:{principal.user_id}" if principal is not None and principal.role == "user" else ""
     )
 
-    def _assess() -> tuple[list[SafetyEvent], list[IncidentReport]]:
-        events = generate_events(
+    def _make_events() -> list[SafetyEvent]:
+        return generate_events(
             observations,
             ppe_iou_threshold=svc.settings.ppe_iou_threshold,
             namespace=namespace,
         )
-        reports = [svc.agent.analyze(event) for event in events]
-        return events, reports
 
     try:
-        events, reports = await asyncio.wait_for(run_in_threadpool(_assess), timeout=timeout)
+        events = await asyncio.wait_for(run_in_threadpool(_make_events), timeout=timeout)
+    except TimeoutError:
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "image analysis timed out") from None
+
+    # Assess events concurrently: reasoning providers can take tens of
+    # seconds per event, so a single timeout for the whole batch (previous
+    # behavior) reliably 504'd multi-violation photos. The timeout now
+    # applies per event, and events run in parallel in the threadpool.
+    async def _assess_one(event: SafetyEvent) -> IncidentReport:
+        return await asyncio.wait_for(run_in_threadpool(svc.agent.analyze, event), timeout=timeout)
+
+    try:
+        reports = list(await asyncio.gather(*(_assess_one(event) for event in events)))
     except TimeoutError:
         raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "image analysis timed out") from None
 
@@ -845,6 +1118,15 @@ async def analyze_image(
         "orientation_applied": prepared.exif_orientation_applied,
         "warnings": list(prepared.warnings),
     }
+    _record_activity(
+        request,
+        kind="analyze",
+        detail=(
+            f"analyzed {frame_ref} — {len(reports)} findings"
+            + (", saved" if saved else ", preview (not saved)")
+        ),
+        principal=principal,
+    )
     return {
         "saved": saved,
         "frame": observ_repr(observations),
@@ -921,6 +1203,12 @@ def review(
         all_owners=all_owners,
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "report not found")
+    _record_activity(
+        request,
+        kind="review",
+        detail=f"{decision} report {event_id[:12]}",
+        principal=principal,
+    )
     return {"event_id": event_id, "status": decision}
 
 
@@ -931,6 +1219,48 @@ def stats(
 ) -> dict[str, object]:
     owner_id, all_owners = _ownership_scope(principal)
     return services(request).repo.stats(owner_id=owner_id, all_owners=all_owners)
+
+
+# --------------------------------------------------------------------------- #
+# admin monitoring (administrators only)
+# --------------------------------------------------------------------------- #
+@router.get("/admin/users", dependencies=[Depends(require_admin)])
+def admin_users(request: Request) -> dict[str, object]:
+    """Every account with usage counters, for the monitoring view."""
+    return {"users": services(request).repo.admin_user_summaries()}
+
+
+@router.get("/admin/activity", dependencies=[Depends(require_admin)])
+def admin_activity(
+    request: Request,
+    user_id: int | None = None,
+    kind: str | None = Query(default=None, max_length=32),
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> dict[str, object]:
+    """Latest monitored actions across (or for one) account(s)."""
+    return {
+        "activity": services(request).repo.list_activity(user_id=user_id, kind=kind, limit=limit)
+    }
+
+
+@router.get("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
+def admin_user_detail(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_admin)],
+    user_id: int,
+) -> dict[str, object]:
+    """One user's monitoring detail: summary, activity, reports, chats."""
+    svc = services(request)
+    summary = next((row for row in svc.repo.admin_user_summaries() if row["id"] == user_id), None)
+    if summary is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
+    reports = svc.repo.list_reports(owner_id=user_id, all_owners=False, limit=20)
+    return {
+        "user": summary,
+        "activity": svc.repo.list_activity(user_id=user_id, limit=50),
+        "reports": [_report_payload(report, principal) for report in reports],
+        "chats": svc.repo.admin_user_chats(user_id, limit=50),
+    }
 
 
 # --------------------------------------------------------------------------- #

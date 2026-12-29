@@ -1103,7 +1103,7 @@ textarea {
 .chat-messages {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 0;
 }
 
 .chat-messages.is-empty {
@@ -1146,11 +1146,20 @@ textarea {
   line-height: 1.65;
 }
 
+/* Log-style turns (not chat bubbles): flat rows separated by rules, like
+   entries in an incident log. Colors are unchanged — layout only. */
 .chat-message {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+
+.chat-messages > .chat-message:first-child {
+  border-top: 0;
+  padding-top: 2px;
 }
 
 .chat-message.user {
@@ -1159,9 +1168,9 @@ textarea {
 
 .chat-message.user .chat-bubble {
   max-width: 88%;
-  padding: 10px 13px;
+  padding: 9px 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 16px 16px 4px 16px;
+  border-radius: 10px;
   background: var(--surface-3);
   color: var(--ink);
   font-size: 13px;
@@ -1200,6 +1209,7 @@ textarea {
 
 .chat-message.assistant .chat-bubble {
   min-width: 0;
+  padding: 1px 0 0;
   color: var(--ink-2);
   font-size: 13.5px;
   line-height: 1.65;
@@ -3061,6 +3071,25 @@ dialog.dialog::backdrop {
   background: var(--surface-2);
 }
 
+.google-signin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.google-signin[hidden] {
+  display: none;
+}
+
+.google-signin .google-g {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
 .auth-tab {
   flex: 1 1 0;
   min-height: 30px;
@@ -3304,6 +3333,191 @@ dialog.dialog::backdrop {
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
+}
+
+/* Admin monitoring ------------------------------------------------------ */
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.admin-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.admin-stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.admin-stat-label {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.admin-table th {
+  padding: 8px 10px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.admin-table td {
+  padding: 9px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+.admin-user-row {
+  cursor: pointer;
+}
+
+.admin-user-row:hover td {
+  background: var(--surface-2);
+}
+
+.admin-user-email {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.activity-row:first-child {
+  border-top: 0;
+}
+
+.activity-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.activity-kind {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.activity-kind.kind-login_failed,
+.activity-kind.kind-analyze_denied {
+  color: var(--critical);
+}
+
+.activity-kind.kind-login,
+.activity-kind.kind-register {
+  color: var(--ok);
+}
+
+.activity-kind.kind-analyze,
+.activity-kind.kind-chat,
+.activity-kind.kind-review,
+.activity-kind.kind-ingest,
+.activity-kind.kind-logout {
+  color: var(--brand-strong);
+}
+
+.activity-detail {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.activity-side {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  text-align: right;
+}
+
+.activity-actor {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.activity-time {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.admin-detail-block {
+  margin-top: 16px;
+}
+
+.admin-detail-block h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.admin-report-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-report-row:first-of-type {
+  border-top: 0;
+}
+
+.admin-report-row:hover {
+  color: var(--ink);
+}
+
+.admin-report-title {
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.admin-chat-line {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.admin-chat-line.assistant {
+  color: var(--muted);
 }
 
 .detail-meta {
@@ -4595,21 +4809,6 @@ textarea {
   animation: none;
 }
 
-.analyze-corner {
-  position: absolute;
-  top: 18px;
-  right: 22px;
-  z-index: 5;
-  display: inline-flex;
-  color: var(--faint);
-  pointer-events: none;
-}
-
-.analyze-corner .icon {
-  width: 18px;
-  height: 18px;
-}
-
 .analyze-head {
   display: none;
   flex-shrink: 0;
@@ -4640,11 +4839,6 @@ textarea {
 
 .view-analyze.is-workspace .analyze-head {
   display: flex;
-}
-
-.view-analyze.is-workspace .analyze-corner,
-.view-analyze.is-chatting .analyze-corner {
-  display: none;
 }
 
 .analyze-grid {
@@ -4750,8 +4944,9 @@ textarea {
 }
 
 .view-analyze.is-chatting .chat-card {
-  width: min(100%, 860px);
+  width: min(100%, 780px);
   height: 100%;
+  margin-inline: auto;
   border: 0;
   background: transparent;
 }
@@ -4779,7 +4974,7 @@ textarea {
 }
 
 .view-analyze.is-chatting .chat-messages {
-  gap: 20px;
+  gap: 0;
 }
 
 .view-analyze.is-chatting .chat-compose-wrap {
@@ -4958,11 +5153,10 @@ textarea {
   margin: 0;
 }
 
+/* Starter chips are hidden in the workspace (the photo/report already
+   frame the conversation); follow-up chips after an answer still show. */
 .view-analyze.is-workspace .chat-suggestions {
-  order: -1;
-  justify-content: center;
-  margin: 0 0 10px;
-  padding: 0 4px;
+  display: none;
 }
 
 .view-analyze.is-workspace .frame-card,
@@ -5537,6 +5731,12 @@ dialog.dialog {
   width: min(540px, calc(100vw - 32px));
 }
 
+.settings-dialog .dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
 .settings-section-head h3 {
   margin: 0 0 4px;
   color: var(--ink);
@@ -5546,6 +5746,23 @@ dialog.dialog {
 
 .settings-section-head .help-text {
   margin: 0 0 12px;
+}
+
+.settings-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-elev);
+}
+
+.settings-account-status {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
 .theme-picker {
@@ -5929,8 +6146,9 @@ textarea {
   }
 
   .view-analyze.is-chatting .chat-card {
-    width: 100%;
+    width: min(100%, 780px);
     height: calc(100dvh - 54px);
+    margin-inline: auto;
     padding: 0 16px;
   }
 
@@ -5976,10 +6194,6 @@ textarea {
     padding: 2px 0 12px;
   }
 
-  .analyze-corner {
-    top: 16px;
-    right: 18px;
-  }
 }
 
 @media (max-width: 720px) {

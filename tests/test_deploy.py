@@ -59,7 +59,12 @@ def enable_fake_vision(monkeypatch) -> None:
 def test_admin_endpoints_are_open_without_a_credential(settings: Settings) -> None:
     with make_client(settings) as client:
         status = client.get("/auth/status").json()
-        assert status == {"required": False, "authenticated": True, "method": "none"}
+        assert status == {
+            "required": False,
+            "authenticated": True,
+            "method": "none",
+            "google": False,
+        }
         assert client.post("/analyze", json=OBSERVATIONS).status_code == 200
 
 
@@ -70,6 +75,7 @@ def test_api_key_protects_admin_endpoints(settings: Settings) -> None:
             "required": True,
             "authenticated": False,
             "method": "token",
+            "google": False,
         }
         assert client.get("/auth/status", headers=ADMIN).json()["authenticated"] is True
 
@@ -112,6 +118,7 @@ def test_password_login_sets_http_only_session(settings: Settings) -> None:
             "required": True,
             "authenticated": False,
             "method": "password",
+            "google": False,
         }
 
         wrong = client.post("/auth/login", json={"password": "not the password"})

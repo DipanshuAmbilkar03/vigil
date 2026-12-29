@@ -87,6 +87,11 @@ def password_is_common(password: str) -> bool:
     return password.strip().lower() in COMMON_PASSWORDS
 
 
+#: Stored for OAuth-only accounts. Not a scrypt hash, so verify_password
+#: always rejects it — password sign-in can never work for these accounts.
+OAUTH_NO_PASSWORD_HASH = "oauth$no-password"
+
+
 def hash_password(password: str) -> str:
     """Hash a user password with a fresh random salt and scrypt."""
     salt = secrets.token_bytes(16)

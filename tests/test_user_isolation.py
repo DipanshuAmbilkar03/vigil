@@ -161,6 +161,7 @@ def test_registration_hashes_passwords_and_stores_only_session_hashes(
             "required": True,
             "authenticated": False,
             "method": "account",
+            "google": False,
         }
         status = client.get("/auth/status", headers=cookie(token)).json()
         assert status["required"] is True
@@ -343,6 +344,7 @@ def test_open_local_workspace_closes_after_the_first_registration(
             "required": False,
             "authenticated": True,
             "method": "none",
+            "google": False,
         }
         created = client.post("/analyze", json=PERSON_OBSERVATIONS)
         assert created.status_code == 200, created.text
@@ -355,6 +357,7 @@ def test_open_local_workspace_closes_after_the_first_registration(
             "required": True,
             "authenticated": False,
             "method": "account",
+            "google": False,
         }
         for method, path in (
             ("get", "/reports"),
@@ -381,6 +384,7 @@ def test_production_never_opens_a_shared_workspace(settings: Settings, seeded_st
             "required": True,
             "authenticated": False,
             "method": "account",
+            "google": False,
         }
         assert client.get("/reports").status_code == 401
         assert client.get("/stats").status_code == 401

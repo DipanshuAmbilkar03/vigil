@@ -87,6 +87,30 @@ def test_report_detail_uses_plain_language(client: TestClient) -> None:
     assert "with issues" in script
     assert "report-next-step" in script
     assert ".report-next-step" in styles
+    # Chat column stays centered in chat-only mode; workspace hides the
+    # welcome bubble + starter chips; original photo can be unboxed.
+    assert ".view-analyze.is-chatting .chat-card" in styles
+    assert "welcome: true, content: CHAT_WELCOME" not in script
+    assert 'id="overlay-toggle"' in client.get("/app/").text
+    assert "Hide boxes" in script and "Show boxes" in script
+
+
+def test_settings_has_account_access_and_no_corner_lock(client: TestClient) -> None:
+    page = client.get("/app/").text
+    script = client.get("/app/app.js").text
+    styles = client.get("/app/styles.css").text
+    assert "<title>ClearCite - Frame check</title>" in page
+    assert "ClearCite —" not in page
+    script = client.get("/app/app.js").text
+    assert "ClearCite —" not in script
+    assert 'id="settings-account-button"' in page
+    assert 'id="settings-account-status"' in page
+    assert "settings-account-button" in script
+    # Google button disappears once signed in.
+    assert "googleButton.hidden = !state.auth.google || state.auth.authenticated" in script
+    assert ".settings-account-row" in styles
+    assert "analyze-corner" not in page
+    assert "analyze-corner" not in styles
 
 
 def test_root_redirects_to_app(client: TestClient) -> None:
