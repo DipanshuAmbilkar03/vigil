@@ -57,7 +57,8 @@ All settings use the `VIGIL_` prefix and can live in `.env`.
 | `VIGIL_ALLOW_ANONYMOUS_ANALYZE` | `false` | Image analysis requires sign-in; `true` restores anonymous previews (never persisted, bounded by the analyze quota + anonymous upload cap) |
 | `VIGIL_ANONYMOUS_MAX_UPLOAD_MB` | `10` | Upload cap for anonymous previews when enabled |
 | `VIGIL_ANALYZE_TIMEOUT_SECONDS` | `120` | Per-stage timeout (prepare/detect/assess) for image analysis; 504 on expiry |
-| `VIGIL_ANALYZE_RATE_LIMIT` | `20` | Image analyses allowed per client (per user when signed in) per window |
+| `VIGIL_ANALYZE_RATE_LIMIT` | `10` | Image analyses allowed per user/IP per window |
+| `VIGIL_ANALYZE_RATE_LIMIT_ADMIN` | `200` | Image analyses allowed per hour for administrators |
 | `VIGIL_ANALYZE_RATE_WINDOW_SECONDS` | `3600` | Rate-limit window length |
 | `VIGIL_ALLOW_REGISTRATION` | `true` | Normal accounts can self-register with an email and password (8+ chars, stored only as salted scrypt hashes) into owner-scoped private workspaces; set `false` to close public registration |
 | `VIGIL_ALLOW_ANONYMOUS_CHAT` | `false` | Chat requires sign-in in authenticated deployments (401 for visitors); `true` restores anonymous chat under the chat rate limit |

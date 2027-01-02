@@ -125,3 +125,33 @@ jobs:
       - name: Stop
         if: always()
         run: docker compose down -v
+
+  deploy-hf:
+    # Mirrors this repo into the Hugging Face Space (branch `main` there).
+    # Requires repo secrets HF_TOKEN (write-access token) and, optionally,
+    # HF_SPACE_URL (defaults to the owner's vigil space). Runs only on push
+    # to main, after tests pass.
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Push to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_URL: ${{ secrets.HF_SPACE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "HF_TOKEN not set — skipping Space deploy."
+            exit 0
+          fi
+          SPACE="${HF_SPACE_URL:-https://huggingface.co/spaces/DipanshuAmbilkar03/vigil}"
+          git remote add hf "$SPACE" 2>/dev/null || git remote set-url hf "$SPACE"
+          # Space layout: README (with SDK header) at root, code beneath it.
+          # We keep one commit history: push main, then overlay the header README.
+          git push "https://DipanshuAmbilkar03:$HF_TOKEN@huggingface.co/spaces/DipanshuAmbilkar03/vigil" HEAD:main --force
+          echo "Space updated: $SPACE"

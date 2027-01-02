@@ -1,0 +1,46 @@
+# ClearCite on Render (free tier). Deploy via:
+#   Render dashboard → New → Web Service → connect this repo → plan: Free
+# or: render.com blueprint / `render services create` with this file.
+# Docker build uses the repo Dockerfile (vision ON by PORT env at runtime).
+services:
+  - type: web
+    name: vigil
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: ./docker-entrypoint.sh uvicorn vigil.api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /ready
+    envVars:
+      - key: VIGIL_ENV
+        value: prod
+      - key: VIGIL_DATABASE_URL
+        value: sqlite:////app/data/vigil.db
+      - key: VIGIL_MEMORY_STORE_PATH
+        value: /app/data/vector_store.json
+      - key: VIGIL_SKIP_INGEST
+        value: "0"
+      # Set these as Render secrets (never commit real values):
+      - key: VIGIL_ADMIN_PASSWORD
+        sync: false
+      - key: VIGIL_SESSION_SECRET
+        sync: false
+      - key: VIGIL_API_KEY
+        sync: false
+      - key: VIGIL_GOOGLE_CLIENT_ID
+        sync: false
+      - key: VIGIL_GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: VIGIL_GOOGLE_REDIRECT_URI
+        sync: false
+      - key: VIGIL_LLM_BACKEND
+        value: openai
+      - key: VIGIL_OPENAI_API_KEY
+        sync: false
+      - key: VIGIL_OPENAI_BASE_URL
+        value: https://api.meta.ai/v1
+      - key: VIGIL_REASONING_MODEL
+        value: muse-ember-1.0
+      - key: VIGIL_FAST_MODEL
+        value: muse-ember-1.0
+      - key: VIGIL_CHAT_MAX_TOKENS
+        value: "4000"

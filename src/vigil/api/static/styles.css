@@ -1327,6 +1327,35 @@ textarea {
   gap: 8px;
 }
 
+.chat-citations-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.chat-citations-head::-webkit-details-marker {
+  display: none;
+}
+
+.chat-citations-chevron {
+  color: var(--faint);
+  font-size: 15px;
+  line-height: 1;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.chat-citations[open] .chat-citations-chevron {
+  transform: rotate(90deg);
+}
+
+.chat-citations-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .chat-citations-label {
   display: flex;
   align-items: center;
@@ -2118,6 +2147,97 @@ textarea {
 
 .report-next-step strong {
   color: var(--brand-strong);
+}
+
+/* Grouped findings (many people in one photo) ------------------------- */
+.findings-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.findings-group {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.findings-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.findings-group-head::-webkit-details-marker {
+  display: none;
+}
+
+.findings-group-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.findings-group-title {
+  font-weight: 600;
+}
+
+.findings-group-count {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.findings-group-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.findings-group-clause {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.findings-group-body {
+  padding: 0 14px 12px;
+}
+
+.findings-person-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 2px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.findings-person-row:hover {
+  color: var(--ink);
+}
+
+.findings-person-title {
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.findings-person-open {
+  flex-shrink: 0;
+  color: var(--brand-strong);
+  font-weight: 600;
 }
 
 .report-basis-more {
@@ -5029,6 +5149,10 @@ textarea {
   flex-shrink: 0;
 }
 
+/* Workspace layout: ONE scroll for everything. The grid is the only
+   scroller; the photo/report column, chat messages and composer all flow
+   inside it, with the composer sticky at the bottom of that same column
+   (direct child of the scroller, so sticky pins reliably). */
 .view-analyze.is-workspace .analyze-grid {
   display: flex;
   flex: 1 1 auto;
@@ -5058,11 +5182,8 @@ textarea {
 }
 
 .view-analyze.is-workspace .chat-card {
-  /* The card wrapper dissolves: its children (head, messages, composer)
-     become direct items of the single scrolling column. A sticky element
-     nested inside a second flex box does not pin to the scrollport bottom
-     (the composer ended up below the fold on short viewports); as a direct
-     child of the scroller it sticks reliably. */
+  /* Dissolved wrapper: head/messages/composer become direct items of the
+     single scrolling grid. */
   display: contents;
 }
 
@@ -5070,7 +5191,6 @@ textarea {
   width: 100%;
   max-width: 780px;
   margin-inline: auto;
-  align-self: center;
 }
 
 .view-analyze.is-workspace .chat-head {
@@ -5099,17 +5219,13 @@ textarea {
   display: none;
 }
 
-/* Messages flow inline in the single column: no inner scroll box, no
-   border, no separate cap — the grid above is the one scroller. */
+/* Messages flow inline in the single column (grid scrolls, not this). */
 .view-analyze.is-workspace .chat-scroll {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
   min-height: 0;
-  max-height: none;
   width: 100%;
-  /* auto inline margins must win over the centered-column rule above;
-     a plain `margin: 0` here previously pushed chat to the left edge */
   margin-block: 0;
   margin-inline: auto;
   padding: 8px 4px 6px;
@@ -5152,23 +5268,27 @@ textarea {
   max-width: 100%;
 }
 
-/* Composer sticks to the bottom of the single scrolling column. It is a
-   solid dock (opaque background + top border): content scrolling beneath
-   it is covered cleanly instead of bleeding through a transparent fade,
-   and bottom padding keeps the box itself fully inside the page. */
+/* Composer sticks to the bottom of the single scrolling column, lifted
+   clear of the viewport edge. Solid background so content scrolls under
+   it cleanly. */
 .view-analyze.is-workspace .chat-compose-wrap {
   position: sticky;
-  bottom: 0;
+  bottom: 16px;
   z-index: 30;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   gap: 0;
   width: 100%;
-  padding: 12px 0 12px;
+  /* Negative margins extend the opaque backdrop full-width and below the
+     box (covering the 16px gap to the viewport edge), so scrolled content
+     never shows through around the dock. */
+  margin-inline: -24px;
+  margin-bottom: -16px;
+  padding: 12px 24px 32px;
   border-top: 1px solid var(--line);
   background: var(--bg);
-  box-shadow: 0 -12px 24px -18px rgb(0 0 0 / 0.55);
+  box-shadow: 0 -14px 28px -20px rgb(0 0 0 / 0.65);
 }
 
 .view-analyze.is-workspace .chat-composer {
@@ -5211,7 +5331,7 @@ textarea {
 .view-analyze.is-workspace #preview {
   width: auto;
   max-width: 100%;
-  max-height: min(420px, 40dvh);
+  max-height: min(560px, 62dvh);
 }
 
 /* Report reveal ----------------------------------------------------------- */
@@ -6204,16 +6324,12 @@ textarea {
     padding: 11px 18px;
   }
 
-  .view-analyze.is-workspace .analyze-grid {
-    padding-inline: 18px;
-  }
-
   .view-analyze.is-workspace .analyze-main {
-    padding: 16px 0 4px;
+    padding: 16px 18px 20px;
   }
 
   .view-analyze.is-workspace .chat-card {
-    padding: 2px 0 12px;
+    padding: 8px 18px 12px;
   }
 
 }

@@ -248,6 +248,56 @@ def test_chat_memory_is_stored_server_side_and_resettable(settings, seeded_store
         assert marker not in llm.calls[-1]
 
 
+def test_analyze_rate_limit_admin_gets_higher_budget(
+    settings: Settings, seeded_store, monkeypatch, jpeg_bytes
+) -> None:
+    enable_vision(monkeypatch)
+    config = settings.model_copy(
+        update={
+            "admin_password": SecretStr("correct horse battery staple"),
+            "session_secret": SecretStr("test-session-secret"),
+            "analyze_rate_limit": 1,
+            "analyze_rate_limit_admin": 3,
+            "register_rate_limit": 100,
+        }
+    )
+    app = create_app(config, llm=FakeLLM(), store=seeded_store)
+    with TestClient(app) as client:
+        headers = _register_token(client, "ratelimit@example.com")
+        first = client.post(
+            "/analyze/image",
+            files={"file": ("a.jpg", jpeg_bytes, "image/jpeg")},
+            headers=headers,
+        )
+        assert first.status_code == 200, first.text
+        second = client.post(
+            "/analyze/image",
+            files={"file": ("b.jpg", jpeg_bytes, "image/jpeg")},
+            headers=headers,
+        )
+        assert second.status_code == 429
+
+        # Admin session (bridged from a fresh IP) has its own higher budget
+        # and is unaffected by the normal user's exhausted quota.
+        client.cookies.clear()
+        login = client.post("/auth/login", json={"password": "correct horse battery staple"})
+        assert login.status_code == 200, login.text
+        admin_cookie = login.headers["set-cookie"].split(";")[0]
+        for i in range(3):
+            r = client.post(
+                "/analyze/image",
+                files={"file": (f"admin{i}.jpg", jpeg_bytes, "image/jpeg")},
+                headers={"Cookie": admin_cookie, "X-Forwarded-For": "198.51.100.99"},
+            )
+            assert r.status_code == 200, (i, r.text)
+        fourth = client.post(
+            "/analyze/image",
+            files={"file": ("admin4.jpg", jpeg_bytes, "image/jpeg")},
+            headers={"Cookie": admin_cookie, "X-Forwarded-For": "198.51.100.99"},
+        )
+        assert fourth.status_code == 429
+
+
 def test_anonymous_chat_requires_sign_in(settings: Settings, seeded_store) -> None:
     secured = settings.model_copy(update={"api_key": SecretStr("s3cret")})
     app = create_app(secured, llm=FakeLLM(), store=seeded_store)

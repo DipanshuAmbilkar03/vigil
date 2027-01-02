@@ -271,14 +271,29 @@ def test_signed_in_preview_persists(settings: Settings, monkeypatch, jpeg_bytes:
 
 def test_image_preview_is_rate_limited(settings: Settings, monkeypatch, jpeg_bytes: bytes) -> None:
     enable_fake_vision(monkeypatch)
+    # Signed-in normal user (open workspace would be admin role, which now
+    # has its own higher budget — see test_security_hardening).
     limited = settings.model_copy(update={"analyze_rate_limit": 1})
     with make_client(limited) as client:
+        client.cookies.clear()
+        reg = client.post(
+            "/auth/register",
+            json={"email": "limited@example.com", "password": PASSWORD},
+        )
+        assert reg.status_code == 201, reg.text
+        token = reg.cookies.get(COOKIE_NAME) or client.cookies.get(COOKIE_NAME)
+        headers = {"Cookie": f"{COOKIE_NAME}={token}"}
+        client.cookies.clear()
         first = client.post(
-            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
+            "/analyze/image",
+            files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")},
+            headers=headers,
         )
         assert first.status_code == 200
         second = client.post(
-            "/analyze/image", files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
+            "/analyze/image",
+            files={"file": ("frame.jpg", jpeg_bytes, "image/jpeg")},
+            headers=headers,
         )
         assert second.status_code == 429
         assert int(second.headers["retry-after"]) >= 1

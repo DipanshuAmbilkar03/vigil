@@ -242,28 +242,28 @@ def test_workspace_scrolls_photo_and_report_above_a_pinned_policy_chat(
 
     workspace_grid = rule(".view-analyze.is-workspace .analyze-grid")
     assert "flex-direction: column;" in workspace_grid
-    # The grid is the single scroller for photo + report + chat.
+    # One scroll for everything: the grid scrolls photo + report + chat.
     assert "overflow-y: auto;" in workspace_grid
     assert "min-height: 0;" in workspace_grid
     workspace_main = rule(".view-analyze.is-workspace .analyze-main")
     assert "overflow: visible;" in workspace_main
     assert "overflow-y: auto;" not in workspace_main
     workspace_chat = rule(".view-analyze.is-workspace .chat-card")
-    # The wrapper dissolves so messages/composer are direct items of the
-    # single scrolling column (a nested sticky composer falls below the
-    # fold on short viewports).
+    # Wrapper dissolves so messages/composer are direct items of the
+    # single scrolling column (nested sticky fails to pin).
     assert "display: contents;" in workspace_chat
     workspace_scroll = rule(".view-analyze.is-workspace .chat-scroll")
     assert "overflow: visible;" in workspace_scroll
-    assert "max-height: none;" in workspace_scroll
     assert "border: 0;" in workspace_scroll
     workspace_compose = rule(".view-analyze.is-workspace .chat-compose-wrap")
     assert "position: sticky;" in workspace_compose
-    assert "bottom: 0;" in workspace_compose
+    assert "bottom: 16px;" in workspace_compose
     assert "flex-shrink: 0;" in workspace_compose
+    assert "chat-citations-head" in styles
     assert ".view-analyze.is-workspace .chat-card > *" in styles
     assert "max-width: 780px;" in styles
     assert "function chatScroller()" in script
+    assert "function findingsGroups(sorted)" in script
     assert 'classList.toggle("has-conversation"' in script
 
     assert ".report-reveal" in styles

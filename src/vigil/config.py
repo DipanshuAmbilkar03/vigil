@@ -98,8 +98,11 @@ class Settings(BaseSettings):
     allow_anonymous_analyze: bool = False
     anonymous_max_upload_mb: int = Field(default=10, ge=1, le=100)
     analyze_timeout_seconds: float = Field(default=120.0, gt=0, le=300)
-    analyze_rate_limit: int = Field(default=20, ge=1, le=1000)
+    analyze_rate_limit: int = Field(default=10, ge=1, le=1000)
     analyze_rate_window_seconds: int = Field(default=3600, ge=1)
+    # Administrators (password/bearer/open workspace) get this much higher
+    # throughput for testing/operations; everyone else uses analyze_rate_limit.
+    analyze_rate_limit_admin: int = Field(default=200, ge=1, le=100000)
     # Policy chat spends tokens when a real provider is configured; cap it per client.
     chat_rate_limit: int = Field(default=30, ge=1, le=1000)
     chat_rate_window_seconds: int = Field(default=300, ge=1)

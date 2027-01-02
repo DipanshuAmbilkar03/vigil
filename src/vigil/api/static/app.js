@@ -1404,9 +1404,11 @@ function renderActiveFrame() {
   }
 
   const result = frame.result;
+  const shortName = frame.name.length > 28 ? `${frame.name.slice(0, 25)}…` : frame.name;
   frameMeta.textContent = result
-    ? `${frame.name} · ${result.frame.width}×${result.frame.height}`
-    : frame.name;
+    ? `${shortName} · ${result.frame.width}×${result.frame.height}`
+    : shortName;
+  frameMeta.title = frame.name;
 
   if (!result) {
     $("detection-summary").hidden = true;
@@ -1674,13 +1676,78 @@ function renderSessionReports() {
   const sorted = [...scoped].sort(
     (a, b) => (SEVERITY_ORDER[a.report.severity] ?? 9) - (SEVERITY_ORDER[b.report.severity] ?? 9),
   );
-  for (const { report, frame } of sorted) {
-    container.append(reportCard(report, frame.result?.saved !== false));
+  // Group by hazard: with many people in a photo, show one compact row per
+  // issue type (count + Do now + clause) instead of dozens of full cards.
+  // With few findings (<= 3) keep the familiar full cards.
+  if (sorted.length > 3) {
+    container.append(findingsGroups(sorted));
+  } else {
+    for (const { report, frame } of sorted) {
+      container.append(reportCard(report, frame.result?.saved !== false));
+    }
   }
   revealList(
     container,
     `reports:${sorted.map(({ report }) => report.event_id || report.frame_ref).join("|")}`,
   );
+}
+
+/* Grouped findings for crowded photos: one row per hazard type with the
+   count, the immediate precaution and the top clause; expanding a group
+   reveals one compact line per affected person. */
+function findingsGroups(sorted) {
+  const wrap = el("div", "findings-groups");
+  const groups = new Map();
+  for (const item of sorted) {
+    const key = item.report.hazard;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  for (const [hazard, items] of groups) {
+    const first = items[0].report;
+    const group = el("details", "findings-group");
+    const summary = el("summary", "findings-group-head");
+    const left = el("span", "findings-group-main");
+    left.append(
+      el("span", `chip ${first.severity}`, first.severity),
+      el("span", "findings-group-title", first.hazard_label || HAZARDS[hazard] || hazard),
+      el("span", "findings-group-count", `× ${items.length}`),
+    );
+    const right = el("span", "findings-group-side");
+    const topCitation = first.citations?.find((c) => c.applicable) || first.citations?.[0];
+    if (topCitation) right.append(el("code", "findings-group-clause", topCitation.clause_id));
+    if (items.some(({ report }) => report.needs_human_review)) {
+      right.append(el("span", "badge review", "Needs review"));
+    }
+    summary.append(left, right);
+    group.append(summary);
+
+    const body = el("div", "findings-group-body");
+    if (first.required_actions?.[0]) {
+      const next = el("p", "report-next-step");
+      next.append(
+        el("strong", null, "Do now: "),
+        document.createTextNode(first.required_actions[0]),
+      );
+      body.append(next);
+    }
+    for (const { report, frame } of items) {
+      const row = el("button", "findings-person-row");
+      row.type = "button";
+      const citation = report.citations?.find((c) => c.applicable) || report.citations?.[0];
+      row.append(
+        el("span", "findings-person-title", report.hazard_label || report.hazard),
+        el("span", "muted", `${percent(report.confidence)} certainty`),
+      );
+      if (citation) row.append(el("code", null, citation.clause_id));
+      row.append(el("span", "findings-person-open", "Details ›"));
+      row.addEventListener("click", () => openReport(report.event_id));
+      body.append(row);
+    }
+    group.append(body);
+    wrap.append(group);
+  }
+  return wrap;
 }
 
 function incidentSummary(report) {
@@ -2262,11 +2329,18 @@ function chatMessageElement(message, { latest = false } = {}) {
   if (reply.notice) children.push(el("div", "chat-notice", reply.notice));
 
   if (reply.citations?.length) {
-    const citations = el("div", "chat-citations");
-    citations.append(
+    // Title dropdown: collapsed by default so answers stay scannable;
+    // expands to the full citation cards.
+    const citations = el("details", "chat-citations");
+    const head = el("summary", "chat-citations-head");
+    head.append(
       el("span", "chat-citations-label", `Citations · ${reply.citations.length}`),
+      el("span", "chat-citations-chevron", "›"),
     );
-    for (const citation of reply.citations) citations.append(citationCard(citation, { compact: true }));
+    citations.append(head);
+    const list = el("div", "chat-citations-list");
+    for (const citation of reply.citations) list.append(citationCard(citation, { compact: true }));
+    citations.append(list);
     children.push(citations);
   }
 
@@ -2349,6 +2423,9 @@ function chatHeroElement() {
    photo, report and chat share one column, so the analyze grid scrolls;
    in chat-only mode the chat pane scrolls itself. */
 function chatScroller() {
+  // One scroll for everything: in the workspace the grid scrolls (photo,
+  // report, chat and sticky composer together); chat-only mode scrolls
+  // its own pane.
   const view = $("view-analyze");
   if (view?.classList.contains("is-workspace")) {
     return view.querySelector(".analyze-grid") || $("chat-scroll");

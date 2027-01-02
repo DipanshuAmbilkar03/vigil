@@ -986,6 +986,7 @@ async def analyze_image(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    is_admin = principal is not None and principal.role == "admin"
     rate_key = (
         f"user:{principal.user_id}"
         if principal is not None and principal.role == "user"
@@ -994,7 +995,7 @@ async def analyze_image(
     _enforce_rate_limit(
         request,
         "analyze",
-        settings.analyze_rate_limit,
+        settings.analyze_rate_limit_admin if is_admin else settings.analyze_rate_limit,
         settings.analyze_rate_window_seconds,
         rate_key,
         "too many image analyses; try again later",
