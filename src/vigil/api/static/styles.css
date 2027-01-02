@@ -5149,42 +5149,50 @@ textarea {
   flex-shrink: 0;
 }
 
-/* Workspace layout: ONE scroll for everything. The grid is the only
-   scroller; the photo/report column, chat messages and composer all flow
-   inside it, with the composer sticky at the bottom of that same column
-   (direct child of the scroller, so sticky pins reliably). */
+/* Workspace layout: photo/report column scrolls on top; chat is a fixed
+   dock below it (messages scroll inside the dock, composer at its base).
+   Nothing slides underneath the composer, and it stays centered. */
 .view-analyze.is-workspace .analyze-grid {
-  display: flex;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   flex: 1 1 auto;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
   width: 100%;
   max-width: none;
   height: auto;
   min-height: 0;
   margin: 0;
-  padding: 0 24px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.view-analyze.is-workspace .analyze-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px 24px 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
 
-.view-analyze.is-workspace .analyze-main {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: 16px;
-  min-height: 0;
-  padding: 20px 0 4px;
-  overflow: visible;
-}
-
 .view-analyze.is-workspace .chat-card {
-  /* Dissolved wrapper: head/messages/composer become direct items of the
-     single scrolling grid. */
-  display: contents;
+  position: relative;
+  top: auto;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  min-height: 0;
+  max-height: min(46dvh, calc(100dvh - 190px));
+  padding: 8px 24px 16px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: 0 -12px 28px -18px rgb(0 0 0 / 0.6);
 }
 
 .view-analyze.is-workspace .chat-card > * {
@@ -5219,24 +5227,27 @@ textarea {
   display: none;
 }
 
-/* Messages flow inline in the single column (grid scrolls, not this). */
+/* Messages scroll inside the dock, above the composer. */
 .view-analyze.is-workspace .chat-scroll {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   width: 100%;
   margin-block: 0;
   margin-inline: auto;
-  padding: 8px 4px 6px;
-  overflow: visible;
+  padding: 4px 4px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 
 .view-analyze.is-workspace .chat-card.has-conversation {
-  border-top: 0;
+  border-top: 1px solid var(--line);
 }
 
 /* Welcome turn sits inline under the report instead of centered. */
@@ -5268,27 +5279,15 @@ textarea {
   max-width: 100%;
 }
 
-/* Composer sticks to the bottom of the single scrolling column, lifted
-   clear of the viewport edge. Solid background so content scrolls under
-   it cleanly. */
+/* Composer at the base of the dock — centered, clear of the edge. */
 .view-analyze.is-workspace .chat-compose-wrap {
-  position: sticky;
-  bottom: 16px;
-  z-index: 30;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   gap: 0;
   width: 100%;
-  /* Negative margins extend the opaque backdrop full-width and below the
-     box (covering the 16px gap to the viewport edge), so scrolled content
-     never shows through around the dock. */
-  margin-inline: -24px;
-  margin-bottom: -16px;
-  padding: 12px 24px 32px;
-  border-top: 1px solid var(--line);
-  background: var(--bg);
-  box-shadow: 0 -14px 28px -20px rgb(0 0 0 / 0.65);
+  padding: 10px 0 0;
+  background: transparent;
 }
 
 .view-analyze.is-workspace .chat-composer {

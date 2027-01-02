@@ -2423,13 +2423,8 @@ function chatHeroElement() {
    photo, report and chat share one column, so the analyze grid scrolls;
    in chat-only mode the chat pane scrolls itself. */
 function chatScroller() {
-  // One scroll for everything: in the workspace the grid scrolls (photo,
-  // report, chat and sticky composer together); chat-only mode scrolls
-  // its own pane.
-  const view = $("view-analyze");
-  if (view?.classList.contains("is-workspace")) {
-    return view.querySelector(".analyze-grid") || $("chat-scroll");
-  }
+  // Messages scroll inside the docked chat card (workspace) or its own
+  // pane (chat-only mode). The photo/report column is a separate scroller.
   return $("chat-scroll");
 }
 

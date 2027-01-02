@@ -1,0 +1,10 @@
+# ClearCite behind Caddy on the Oracle VM — automatic HTTPS via Let's Encrypt.
+# Replace vigil.example.com with your domain (DNS A record → this VM's IP).
+vigil.example.com {
+	reverse_proxy 127.0.0.1:8000
+	encode gzip
+	log {
+		output stdout
+		format console
+	}
+}

@@ -1,0 +1,37 @@
+# ClearCite on an Oracle Cloud Always Free VM (ARM, 2 OCPU / 12 GB).
+# Usage (on the VM, after cloning the repo):
+#   cp deploy/oracle/.env.oracle .env
+#   $EDITOR .env                      # fill the secrets from your local .env
+#   docker compose -f deploy/oracle/docker-compose.yml up -d --build
+# The app listens on 127.0.0.1:8000 — put it behind Caddy (see README in
+# this folder) for HTTPS, or access it over SSH tunnel while testing:
+#   ssh -L 8000:127.0.0.1:8000 ubuntu@<vm-ip>
+services:
+  vigil:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        APP_PORT: "8000"
+    container_name: vigil
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      VIGIL_ENV: prod
+      VIGIL_DATABASE_URL: sqlite:////app/data/vigil.db
+      VIGIL_MEMORY_STORE_PATH: /app/data/vector_store.json
+      VIGIL_SKIP_INGEST: "0"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - vigil-data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  vigil-data:
